@@ -1,0 +1,6 @@
+id: helmvard
+name: Helmvard
+main: org.helmvard.plugin.geyser.HelmvardGeyser
+api: 2.12.0
+version: ${project.version}
+authors: [MakisImperium]

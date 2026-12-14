@@ -620,6 +620,18 @@ class EndToEndTest {
     }
 
     @Test
+    void javaAndBedrockPlayersAreToldApart() throws Exception {
+        presence("lobby", lobbyToken, "069a79f4-44e9-4726-a5be-e5b0a8bd5d8b", "Notch", "10.9.9.1", "dev-j");
+        presence("lobby", lobbyToken, "2535439361006376", "Brick", "10.9.9.2", "dev-b");
+
+        HttpClient admin = loggedInRoot();
+        String java = get(admin, "/admin/player?xuid=069a79f4-44e9-4726-a5be-e5b0a8bd5d8b").body();
+        assertTrue(java.contains("Java Edition") && java.contains("UUID kopieren"), "Java-Spieler mit UUID");
+        String bedrock = get(admin, "/admin/player?xuid=2535439361006376").body();
+        assertTrue(bedrock.contains("Bedrock Edition") && bedrock.contains("XUID kopieren"), "Bedrock-Spieler mit XUID");
+    }
+
+    @Test
     void altAccountsAreDetectedAndBannedTogetherWithIpAndDevice() throws Exception {
         presence("lobby", lobbyToken, "main-1", "MainAcc", "10.0.0.7", "dev-77");
         presence("lobby", lobbyToken, "alt-1", "AltAcc", "10.0.0.7", "dev-other");

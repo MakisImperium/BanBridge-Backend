@@ -179,13 +179,29 @@ class UnitTests {
     // ---------------------------------------------------------------- Skins
 
     @Test
+    void skinAcceptsCanonicalUuid() {
+        assertTrue(SkinFetcher.isValidId("069a79f4-44e9-4726-a5be-e5b0a8bd5d8b"));
+        assertTrue(PlayerIds.isJava("069a79f4-44e9-4726-a5be-e5b0a8bd5d8b"));
+        assertFalse(PlayerIds.isJava("2535439361006376"));
+        assertFalse(PlayerIds.isJava(null));
+    }
+
+    @Test
+    void skinRejectsNonCanonicalUuid() {
+        assertFalse(SkinFetcher.isValidId("069A79F4-44E9-4726-A5BE-E5B0A8BD5D8B"), "Großbuchstaben");
+        assertFalse(SkinFetcher.isValidId("069a79f444e94726a5bee5b0a8bd5d8b"), "ohne Bindestriche");
+        assertFalse(SkinFetcher.isValidId("069a79f4-44e9-4726-a5be-e5b0a8bd5d8b/../x"));
+        assertFalse(SkinFetcher.isValidId("069a79f4-44e9-4726-a5be-e5b0a8bd5d8"), "zu kurz");
+    }
+
+    @Test
     void skinFetcherOnlyAcceptsNumericXuidsAndRealPngs() {
-        assertTrue(SkinFetcher.isValidXuid("2535439361006376"));
-        assertFalse(SkinFetcher.isValidXuid("../uuid/x"));
-        assertFalse(SkinFetcher.isValidXuid("123?size=1"));
-        assertFalse(SkinFetcher.isValidXuid(""));
-        assertFalse(SkinFetcher.isValidXuid(null));
-        assertFalse(SkinFetcher.isValidXuid("12345678901234567890"));
+        assertTrue(SkinFetcher.isValidId("2535439361006376"));
+        assertFalse(SkinFetcher.isValidId("../uuid/x"));
+        assertFalse(SkinFetcher.isValidId("123?size=1"));
+        assertFalse(SkinFetcher.isValidId(""));
+        assertFalse(SkinFetcher.isValidId(null));
+        assertFalse(SkinFetcher.isValidId("12345678901234567890"));
 
         byte[] png = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0};
         assertTrue(SkinFetcher.isPng(png));

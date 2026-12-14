@@ -47,9 +47,9 @@ public final class SkinFetcher {
         }
     }
 
-    /** PNG des Skins oder null, wenn die XUID ungültig ist oder mc-api.io nicht sauber antwortet. */
+    /** PNG des Skins oder null, wenn die ID (XUID oder Java-UUID) ungültig ist oder mc-api.io nicht sauber antwortet. */
     public byte[] fullBody(String xuid) {
-        if (!isValidXuid(xuid)) return null;
+        if (!isValidId(xuid)) return null;
         Entry e = cache.get(xuid);
         if (e != null && e.fetchedAt().plus(TTL).isAfter(Instant.now())) return e.png();
 
@@ -77,13 +77,9 @@ public final class SkinFetcher {
         }
     }
 
-    /** Bedrock-XUIDs sind positive 64-Bit-Zahlen; alles andere gelangt nie in die URL. */
-    static boolean isValidXuid(String xuid) {
-        if (xuid == null || xuid.isEmpty() || xuid.length() > 19) return false;
-        for (int i = 0; i < xuid.length(); i++) {
-            if (xuid.charAt(i) < '0' || xuid.charAt(i) > '9') return false;
-        }
-        return true;
+    /** Nur XUIDs und kanonische Java-UUIDs gelangen in die URL, sonst nichts. */
+    static boolean isValidId(String id) {
+        return PlayerIds.isXuid(id) || PlayerIds.isJava(id);
     }
 
     static boolean isPng(byte[] b) {

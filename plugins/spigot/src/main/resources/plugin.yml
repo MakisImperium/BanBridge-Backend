@@ -1,0 +1,8 @@
+name: Helmvard
+main: org.helmvard.plugin.spigot.HelmvardSpigot
+version: ${project.version}
+api-version: '1.20'
+softdepend: [floodgate]
+author: MakisImperium
+website: https://github.com/MakisImperium/Helmvard
+description: Connects the server to Helmvard (bans, mutes, stats, plugin control)

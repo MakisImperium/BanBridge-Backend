@@ -1,6 +1,7 @@
 package org.helmvard.adminui;
 
 import org.helmvard.Json;
+import org.helmvard.PlayerIds;
 import org.helmvard.repo.ModerationRepository;
 import org.helmvard.repo.MetricsRepository;
 
@@ -284,10 +285,14 @@ public final class AdminPagesGame {
     public static String playerDetail(PageCtx ctx, PlayerView p, BanView ban, Extras x) {
         Lang l = ctx.lang();
 
+        // Java-Spieler kommen mit ihrer UUID, Bedrock-Spieler (auch über Geyser) mit ihrer XUID
+        boolean java = PlayerIds.isJava(p.xuid());
+        String copy = java ? ctx.t("UUID kopieren", "Copy UUID") : ctx.t("XUID kopieren", "Copy XUID");
         String sub = """
+            <span class="tag">%s</span>
             <span class="mono">%s</span>
             <button class="icon-btn" type="button" data-copy="%s" title="%s" aria-label="%s">%s</button>
-            """.formatted(esc(p.xuid()), esc(p.xuid()), esc(ctx.t("XUID kopieren", "Copy XUID")), esc(ctx.t("XUID kopieren", "Copy XUID")), AdminIcons.copy());
+            """.formatted(java ? "Java Edition" : "Bedrock Edition", esc(p.xuid()), esc(p.xuid()), esc(copy), esc(copy), AdminIcons.copy());
 
         String status = p.online()
                 ? "<span class=\"status status-lg\">" + dot("on") + "<span>" + esc(ctx.t("Online auf ", "Online on ")) + "<b>" + esc(p.onlineServerKey()) + "</b></span></span>"

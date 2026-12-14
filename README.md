@@ -25,7 +25,7 @@
 
 | | |
 |---|---|
-| 🎮 **Game server sync** | Servers report presence, stats, metrics and their own bans, and receive ban changes and commands (kick, message, broadcast, warn, mute). |
+| 🎮 **Game server sync** | Servers report presence, stats, metrics and their own bans, and receive ban changes and commands (kick, message, broadcast, warn, mute). Plugins for Nukkit, PowerNukkitX, Spigot, Paper and a Geyser extension; Java players are tracked by UUID, Bedrock players by XUID. |
 | 🧩 **Server management** | See every plugin on every server, what it does, which commands it has and which default commands it **overrides**. Disable plugins and block commands from the panel (own permission, re-applied after every restart). |
 | 📈 **Player analytics** | Sessions, active and new players per day, a weekday × hour heatmap, return rates after 1/7/30 days, regulars who stopped playing, popular servers, worlds and commands. |
 | 🧭 **Risk score** | Every player gets a 0–100 score with reasons: ban evasion, banned alts, record, unusual K/D, brand-new account. |
@@ -67,7 +67,15 @@ After that the setup assistant is locked for good. Sign in, set up 2FA, and a sh
 > [!IMPORTANT]
 > The encrypted team chat needs a secure context: **HTTPS** (domain mode) or `localhost` (e.g. via `ssh -L 8080:127.0.0.1:8080 server`).
 
-**Connect a game server:** put `Helmvard.jar` (built from [`plugin/`](plugin), see its [README](plugin/README.md)) into the server's `plugins` folder and fill `plugins/Helmvard/config.yml` with `baseUrl`, `serverKey` and `serverToken` from the setup assistant or from *Servers* in the panel.
+**Connect a game server:** pick the jar for your server software (see [`plugins/`](plugins/README.md)), drop it into the server's `plugins` folder (Geyser: `extensions`) and fill `config.yml` in the `Helmvard` data folder with `baseUrl`, `serverKey` and `serverToken` from the setup assistant or from *Servers* in the panel.
+
+| Server software | Jar | Folder |
+|---|---|---|
+| Nukkit (CloudburstMC) | `Helmvard-Nukkit.jar` | [`plugins/nukkit`](plugins/nukkit) |
+| PowerNukkitX | `Helmvard-PNX.jar` | [`plugins/pnx`](plugins/pnx) |
+| Spigot | `Helmvard-Spigot.jar` | [`plugins/spigot`](plugins/spigot) |
+| Paper | `Helmvard-Paper.jar` | [`plugins/paper`](plugins/paper) |
+| Geyser (extension) | `Helmvard-Geyser.jar` | [`plugins/geyser`](plugins/geyser) |
 
 <details>
 <summary><b>Without Docker</b></summary>
@@ -235,7 +243,7 @@ Pages appear in the navigation only with the matching permission. Roles combine 
 
 - IP and device id of players inactive for `ipRetentionDays` are deleted automatically, as are IP/device targets of old bans.
 - Sessions are kept 400 days, metrics 30 days. World and command usage is stored as daily totals without any player link.
-- Viewing a player profile sends the player's XUID to mc-api.io to show the skin; mention this in your privacy policy.
+- Viewing a player profile sends the player's XUID (Bedrock) or UUID (Java) to mc-api.io to show the skin; mention this in your privacy policy.
 
 </details>
 
@@ -256,11 +264,13 @@ Dependabot proposes dependency updates weekly, CodeQL scans every push.
 | `UnitTests` | nothing | analytics maths, risk score, root cause analysis, avatars, colour codes, password policy, and a guard that released migrations never change |
 | `EndToEndTest` | Docker (skipped without) | MySQL 9.7 via Testcontainers: migrations, setup assistant, login with 2FA and starter passwords, permissions, bans, alts, mutes, alerts, sessions, analytics, server control, chat rules |
 
-Build a single module with `./mvnw -pl backend package` or `./mvnw -pl plugin package`.
+Build a single module with `./mvnw -pl backend package` or one plugin with `./mvnw -pl plugins/paper -am package` (`-am` also builds the shared core).
 
 ```
 backend/                                   the panel (helmvard.jar)
-plugin/                                    the Nukkit game-server plugin (Helmvard.jar)
+plugins/core/                              shared plugin logic behind the Platform interface (no jar)
+plugins/bukkit/                            shared Bukkit layer for Spigot and Paper (no jar)
+plugins/{nukkit,pnx,spigot,paper,geyser}/  one folder and one jar per server software (Helmvard-*.jar)
 
 backend/src/main/java/org/helmvard/
 ├── BackendMain, AppConfig, Db             start, config, connection pool + migrations, admin CLI
@@ -280,7 +290,7 @@ Dockerfile, docker-compose.yml, start.sh   running it as a service
 
 ## 📄 License
 
-Helmvard is free software, licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). This covers the panel and the game-server plugin.
+Helmvard is free software, licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). This covers the panel and all game-server plugins.
 
 You may use, modify and share it, also commercially. If you distribute a modified version, or run one as a network service for others, you must publish its source under the same license.
 

@@ -4,7 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <!-- Sammel-Build: baut Panel (backend/target/helmvard.jar) und Plugin (plugin/target/Helmvard.jar) -->
+    <!-- Sammel-Build: baut Panel (backend/target/helmvard.jar) und Spielserver-Plugins (plugins/*/target/Helmvard-*.jar) -->
     <groupId>org.helmvard</groupId>
     <artifactId>helmvard-parent</artifactId>
     <version>1.0-SNAPSHOT</version>
@@ -20,6 +20,6 @@
 
     <modules>
         <module>backend</module>
-        <module>plugin</module>
+        <module>plugins</module>
     </modules>
 </project>

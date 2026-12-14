@@ -1,0 +1,7 @@
+name: Helmvard
+main: org.helmvard.plugin.nukkit.HelmvardNukkit
+version: ${project.version}
+api: ["1.0.0"]
+author: MakisImperium
+website: https://github.com/MakisImperium/Helmvard
+description: Connects the server to Helmvard (bans, mutes, stats, plugin control)
