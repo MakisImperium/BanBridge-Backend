@@ -1,7 +1,7 @@
 name: Helmvard
 main: org.helmvard.plugin.paper.HelmvardPaper
 version: ${project.version}
-api-version: '1.20'
+api-version: '26.4'
 softdepend: [floodgate]
 author: MakisImperium
 website: https://github.com/MakisImperium/Helmvard
