@@ -1,13 +1,4 @@
---- BackendBridge schema (RESET: DROP + CREATE)
--- MySQL / MariaDB
-
-DROP DATABASE IF EXISTS banbridge;
-CREATE DATABASE banbridge
-  DEFAULT CHARACTER SET utf8mb4
-  DEFAULT COLLATE utf8mb4_unicode_ci;
-
-USE banbridge;
-
+-- BackendBridge Ausgangsschema (Stand vor Flyway). Bestehende Datenbanken werden als Version 1 übernommen.
 -- =========================================================
 -- Core
 -- =========================================================

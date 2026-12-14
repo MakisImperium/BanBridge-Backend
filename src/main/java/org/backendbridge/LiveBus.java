@@ -1,73 +1,91 @@
 package org.backendbridge;
 
-import java.util.concurrent.*;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * In-memory event bus used for Admin UI live updates (SSE).
+ * In-Memory-Eventbus für Server-Sent Events.
+ *
+ * <p>Zwei getrennte Kanäle:</p>
+ * <ul>
+ *   <li>Admin-Oberfläche: {@link #publishInvalidate(String...)} an alle eingeloggten Browser.</li>
+ *   <li>Spielserver: {@link #publishToServer(String, String)} nur an den adressierten Server,
+ *       {@link #publishToAllServers(String)} an alle verbundenen Server.</li>
+ * </ul>
  */
 public final class LiveBus {
 
     private LiveBus() {}
 
     private static final AtomicLong SUB_IDS = new AtomicLong(1);
-    private static final ConcurrentHashMap<Long, Subscriber> SUBS = new ConcurrentHashMap<>();
+    private static final Map<Long, Subscriber> ADMIN_SUBS = new ConcurrentHashMap<>();
+    private static final Map<Long, Subscriber> SERVER_SUBS = new ConcurrentHashMap<>();
 
     public static Subscriber subscribe() {
-        long id = SUB_IDS.getAndIncrement();
-        Subscriber s = new Subscriber(id);
-        SUBS.put(id, s);
+        Subscriber s = new Subscriber(SUB_IDS.getAndIncrement(), null);
+        ADMIN_SUBS.put(s.id, s);
         return s;
     }
 
-    public static void unsubscribe(long id) {
-        Subscriber s = SUBS.remove(id);
-        if (s != null) s.close();
+    public static Subscriber subscribeServer(String serverKey) {
+        Subscriber s = new Subscriber(SUB_IDS.getAndIncrement(), serverKey);
+        SERVER_SUBS.put(s.id, s);
+        return s;
     }
 
-    public static void publish(String eventName, String jsonPayload) {
-        if (eventName == null || eventName.isBlank()) return;
-        String payload = (jsonPayload == null) ? "{}" : jsonPayload;
-        payload = payload.replace("\n", " ").replace("\r", " ");
+    public static void unsubscribe(Subscriber s) {
+        if (s == null) return;
+        ADMIN_SUBS.remove(s.id);
+        SERVER_SUBS.remove(s.id);
+        s.close();
+    }
 
-        for (Subscriber s : SUBS.values()) {
-            s.offer(new SseEvent(eventName, payload));
-        }
+    public static int serverConnections(String serverKey) {
+        int n = 0;
+        for (Subscriber s : SERVER_SUBS.values()) if (s.serverKey.equals(serverKey)) n++;
+        return n;
     }
 
     public static void publishInvalidate(String... targets) {
-        StringBuilder sb = new StringBuilder(128);
-        sb.append("{\"targets\":[");
+        var list = new java.util.ArrayList<String>();
         if (targets != null) {
-            boolean first = true;
-            for (String t : targets) {
-                if (t == null || t.isBlank()) continue;
-                if (!first) sb.append(',');
-                first = false;
-                sb.append('"').append(escJson(t.trim().toLowerCase())).append('"');
-            }
+            for (String t : targets) if (t != null && !t.isBlank()) list.add(t.trim().toLowerCase());
         }
-        sb.append("]}");
-        publish("invalidate", sb.toString());
+        SseEvent ev = new SseEvent("invalidate", Json.write(Map.of("targets", list)));
+        for (Subscriber s : ADMIN_SUBS.values()) s.offer(ev);
     }
 
-    private static String escJson(String s) {
-        if (s == null) return "";
-        return s.replace("\\", "\\\\").replace("\"", "\\\"");
+    /** Hinweis an einen Spielserver, z. B. "commands": er holt die Daten dann über die bestehenden Endpunkte. */
+    public static void publishToServer(String serverKey, String event) {
+        if (serverKey == null || serverKey.isBlank()) return;
+        SseEvent ev = new SseEvent(event, Json.write(Map.of("serverKey", serverKey)));
+        for (Subscriber s : SERVER_SUBS.values()) if (s.serverKey.equals(serverKey)) s.offer(ev);
+    }
+
+    public static void publishToAllServers(String event) {
+        SseEvent ev = new SseEvent(event, "{}");
+        for (Subscriber s : SERVER_SUBS.values()) s.offer(ev);
     }
 
     public static final class Subscriber implements AutoCloseable {
         private final long id;
+        private final String serverKey;
         private final BlockingQueue<SseEvent> q = new LinkedBlockingQueue<>(500);
         private volatile boolean closed;
 
-        private Subscriber(long id) { this.id = id; }
+        private Subscriber(long id, String serverKey) {
+            this.id = id;
+            this.serverKey = serverKey == null ? "" : serverKey;
+        }
 
         public long id() { return id; }
 
-        public void offer(SseEvent e) {
-            if (closed) return;
-            q.offer(e);
+        void offer(SseEvent e) {
+            if (!closed) q.offer(e);
         }
 
         public SseEvent poll(long timeoutMillis) throws InterruptedException {

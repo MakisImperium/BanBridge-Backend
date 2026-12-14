@@ -7,11 +7,10 @@ import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 
-import static org.backendbridge.adminui.AdminUiUtil.esc;
-import static org.backendbridge.adminui.AdminUiUtil.escAttr;
-import static org.backendbridge.adminui.AdminUiUtil.minecraftAvatarUrl32;
 
 /**
  * Manages web admin users (not Minecraft players).
@@ -59,75 +58,46 @@ public final class UsersRepository {
         }
     }
 
-    public String listUsersHtmlRows() throws Exception {
+    public record WebUserRow(long id, String username, boolean isProtected, boolean active, String roleName) {}
+    public record RoleOption(long id, String displayName) {}
+
+    public List<WebUserRow> listUsers() throws Exception {
         String sql =
                 "SELECT u.id, u.username, u.is_protected, u.disabled_at, r.display_name AS role_name " +
                         "FROM web_users u " +
                         "JOIN web_roles r ON r.id = u.role_id " +
                         "ORDER BY u.is_protected DESC, u.username ASC " +
                         "LIMIT 500";
-
-        StringBuilder sb = new StringBuilder(70_000);
+        List<WebUserRow> out = new ArrayList<>();
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
-
             while (rs.next()) {
-                long id = rs.getLong("id");
-                String username = rs.getString("username");
-                boolean prot = rs.getInt("is_protected") == 1;
-
-                String role = rs.getString("role_name");
-                if (role == null || role.isBlank()) role = "—";
-
-                boolean active = rs.getTimestamp("disabled_at") == null;
-
-                String avatar = minecraftAvatarUrl32(username);
-                String status = active
-                        ? "<span class='pill pill-ok'>Active</span>"
-                        : "<span class='pill pill-warn'>Disabled</span>";
-
-                sb.append("<tr>")
-                        .append("<td>")
-                        .append("<div class='bb-userCell'>")
-                        .append("<div class='bb-avatar'><img alt='' src='").append(escAttr(avatar)).append("'></div>")
-                        .append("<div class='bb-userMeta'>")
-                        .append("<div><b>").append(esc(username)).append("</b>")
-                        .append(prot ? " <span class='pill pill-warn'>root</span>" : "")
-                        .append("</div>")
-                        .append("<div class='sub'>").append(esc("id: " + id)).append("</div>")
-                        .append("</div>")
-                        .append("</div>")
-                        .append("</td>")
-                        .append("<td>").append(esc(role)).append("</td>")
-                        .append("<td>").append(status).append("</td>")
-                        .append("</tr>");
+                out.add(new WebUserRow(
+                        rs.getLong("id"),
+                        rs.getString("username"),
+                        rs.getInt("is_protected") == 1,
+                        rs.getTimestamp("disabled_at") == null,
+                        rs.getString("role_name")
+                ));
             }
         }
-        return sb.toString();
+        return out;
     }
 
-    public String roleOptionsHtml() throws Exception {
-        StringBuilder sb = new StringBuilder(2000);
+    public List<RoleOption> listRoles() throws Exception {
+        List<RoleOption> out = new ArrayList<>();
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement("SELECT id, display_name FROM web_roles ORDER BY role_key ASC");
              ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                long id = rs.getLong(1);
-                String name = rs.getString(2);
-                sb.append("<option value='").append(id).append("'>").append(esc(name)).append("</option>");
-            }
+            while (rs.next()) out.add(new RoleOption(rs.getLong(1), rs.getString(2)));
         }
-        if (sb.isEmpty()) sb.append("<option value='' disabled>(no roles)</option>");
-        return sb.toString();
+        return out;
     }
 
-    /**
-     * For admin UI: dropdown of existing users excluding root.
-     * Root must remain untouched.
-     */
-    public String userOptionsHtmlNonRoot() throws Exception {
-        StringBuilder sb = new StringBuilder(4000);
+    /** Für Auswahllisten: alle Benutzer außer root, der unangetastet bleibt. */
+    public List<String> usernamesNonRoot() throws Exception {
+        List<String> out = new ArrayList<>();
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement(
                      "SELECT username FROM web_users WHERE LOWER(username) <> 'root' ORDER BY username ASC LIMIT 2000"
@@ -135,12 +105,22 @@ public final class UsersRepository {
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 String u = rs.getString(1);
-                if (u == null || u.isBlank()) continue;
-                sb.append("<option value='").append(escAttr(u)).append("'>").append(esc(u)).append("</option>");
+                if (u != null && !u.isBlank()) out.add(u);
             }
         }
-        if (sb.isEmpty()) sb.append("<option value='' disabled>(no users)</option>");
-        return sb.toString();
+        return out;
+    }
+
+    /** Rollenname des Benutzers, für die Kontoseite. */
+    public String roleNameOf(String username) throws Exception {
+        try (Connection c = db.getConnection();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT r.display_name FROM web_users u JOIN web_roles r ON r.id=u.role_id WHERE u.username=? LIMIT 1")) {
+            ps.setString(1, username);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : "";
+            }
+        }
     }
 
     public void createUserRaw(String username, String rawPassword, long roleId) throws Exception {
@@ -183,6 +163,14 @@ public final class UsersRepository {
         }
     }
 
+    /** Passwort-Reset durch einen Admin; root ist ausgenommen (nur über die Konsole, siehe {@link #resetPasswordRaw}). */
+    public void resetPasswordByAdmin(String username, String rawPassword) throws Exception {
+        if (username != null && "root".equalsIgnoreCase(username.trim())) {
+            throw new IllegalArgumentException("root can only be reset from the console");
+        }
+        resetPasswordRaw(username, rawPassword);
+    }
+
     public void resetPasswordRaw(String username, String rawPassword) throws Exception {
         if (username == null || username.isBlank()) throw new IllegalArgumentException("username missing");
         String u = username.trim();
@@ -198,7 +186,7 @@ public final class UsersRepository {
              )) {
             ps.setString(1, newHash);
             ps.setString(2, u);
-            ps.executeUpdate();
+            if (ps.executeUpdate() == 0) throw new IllegalArgumentException("user not found");
         }
     }
 

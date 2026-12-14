@@ -118,6 +118,7 @@ public final class PresenceRepository {
     }
 
     private void upsertPresenceOne(Connection c, String xuid, String name, boolean online, String ip, String hwid, String serverKey) throws Exception {
+        // "Unknown" nur als Platzhalter für neue Spieler; ein bekannter Name wird damit nie überschrieben
         String safeName = (name == null || name.isBlank()) ? "Unknown" : name.trim();
 
         if (online) {
@@ -126,7 +127,7 @@ public final class PresenceRepository {
                             "xuid, last_name, last_seen_at, online, online_updated_at, online_server_key, last_ip, last_hwid" +
                             ") VALUES(?, ?, CURRENT_TIMESTAMP(3), 1, CURRENT_TIMESTAMP(3), ?, ?, ?) " +
                             "ON DUPLICATE KEY UPDATE " +
-                            "last_name=VALUES(last_name), " +
+                            "last_name=IF(VALUES(last_name)='Unknown', COALESCE(players.last_name, 'Unknown'), VALUES(last_name)), " +
                             "last_seen_at=CURRENT_TIMESTAMP(3), " +
                             "online=1, " +
                             "online_updated_at=CURRENT_TIMESTAMP(3), " +
@@ -149,7 +150,7 @@ public final class PresenceRepository {
                         "xuid, last_name, last_seen_at, online, online_updated_at, online_server_key, last_ip, last_hwid" +
                         ") VALUES(?, ?, CURRENT_TIMESTAMP(3), 0, CURRENT_TIMESTAMP(3), NULL, ?, ?) " +
                         "ON DUPLICATE KEY UPDATE " +
-                        "last_name=COALESCE(VALUES(last_name), players.last_name), " +
+                        "last_name=IF(VALUES(last_name)='Unknown', COALESCE(players.last_name, 'Unknown'), VALUES(last_name)), " +
                         "online=0, " +
                         "online_updated_at=CURRENT_TIMESTAMP(3), " +
                         "online_server_key=NULL, " +

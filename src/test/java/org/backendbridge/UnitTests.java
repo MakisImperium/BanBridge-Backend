@@ -1,0 +1,194 @@
+package org.backendbridge;
+
+import org.backendbridge.adminui.AdminUiUtil;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Tests ohne Datenbank: Passwort-Hash, Tokens, Login-Sperre, Konfiguration, Eventbus, Escaping.
+ */
+class UnitTests {
+
+    // ---------------------------------------------------------------- Passwörter
+
+    @Test
+    void passwordHashVerifiesOnlyTheRightPassword() {
+        String hash = PasswordUtil.hashPbkdf2("correct horse");
+        assertTrue(hash.startsWith("pbkdf2$"));
+        assertTrue(PasswordUtil.verifyPbkdf2("correct horse", hash));
+        assertFalse(PasswordUtil.verifyPbkdf2("wrong", hash));
+        assertFalse(PasswordUtil.verifyPbkdf2("correct horse", "garbage"));
+        assertFalse(PasswordUtil.verifyPbkdf2("x", null));
+        assertNotEquals(hash, PasswordUtil.hashPbkdf2("correct horse"), "salt must differ");
+    }
+
+    // ---------------------------------------------------------------- Server-Tokens
+
+    private static ServerAuth auth(String shared) {
+        return new ServerAuth(new AppConfig.ServerAuthCfg(true, shared), null);
+    }
+
+    @Test
+    void sharedTokenMayActAsAnyServer() {
+        ServerAuth a = auth("shared-secret");
+        ServerAuth.Principal p = a.authenticateToken("shared-secret");
+        assertNotNull(p);
+        assertTrue(p.mayActAs("lobby"));
+        assertTrue(p.mayActAs("citybuild"));
+        assertNull(a.authenticateToken("shared-secret2"));
+        assertNull(a.authenticateToken(""));
+    }
+
+    @Test
+    void ownTokenIsBoundToItsServer() {
+        ServerAuth a = auth("");
+        a.setEntriesForTest(List.of(
+                new String[]{"lobby", ServerAuth.HASH_PREFIX + ServerAuth.sha256Hex("tok-lobby")},
+                new String[]{"legacy", "plain-token"},
+                new String[]{"gone", ServerAuth.REVOKED}
+        ));
+
+        ServerAuth.Principal lobby = a.authenticateToken("tok-lobby");
+        assertNotNull(lobby);
+        assertTrue(lobby.mayActAs("lobby"));
+        assertTrue(lobby.mayActAs(" lobby "));
+        assertFalse(lobby.mayActAs("citybuild"), "a server token must not speak for another server");
+
+        assertEquals("legacy", a.authenticateToken("plain-token").serverKey());
+        assertNull(a.authenticateToken(ServerAuth.REVOKED), "revoked marker must not work as a token");
+        assertNull(a.authenticateToken(ServerAuth.HASH_PREFIX + ServerAuth.sha256Hex("tok-lobby")), "the stored hash itself is no token");
+    }
+
+    @Test
+    void templatePlaceholderIsNotAToken() {
+        assertNull(auth("<SERVER_API_TOKEN>").authenticateToken("<SERVER_API_TOKEN>"));
+    }
+
+    // ---------------------------------------------------------------- Login-Sperre
+
+    @Test
+    void throttleBlocksAfterLimitAndForgetsAfterWindow() {
+        AtomicLong now = new AtomicLong(1_000_000);
+        Clock clock = new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return Instant.ofEpochMilli(now.get()); }
+        };
+        LoginThrottle t = new LoginThrottle(3, Duration.ofMinutes(15), clock);
+
+        for (int i = 0; i < 3; i++) {
+            assertFalse(t.isBlocked("ip|root"));
+            t.recordFailure("ip|root");
+        }
+        assertTrue(t.isBlocked("ip|root"));
+        assertFalse(t.isBlocked("ip|other"), "keys are independent");
+
+        now.addAndGet(Duration.ofMinutes(16).toMillis());
+        assertFalse(t.isBlocked("ip|root"), "window has passed");
+
+        t.recordFailure("ip|root");
+        t.reset("ip|root");
+        assertFalse(t.isBlocked("ip|root"));
+        t.sweep();
+    }
+
+    // ---------------------------------------------------------------- Konfiguration
+
+    @Test
+    void environmentOverridesYaml() throws Exception {
+        Path f = Files.createTempFile("bb", ".yml");
+        Files.writeString(f, """
+                web: { bind: "127.0.0.1", port: 9000 }
+                db: { jdbcUrl: "jdbc:mysql://yaml/db", username: "yaml", password: "yaml-pw" }
+                serverAuth: { enabled: true, token: "yaml-token" }
+                """);
+        AppConfig cfg = AppConfig.load(f, Map.of("BB_DB_PASSWORD", "env-pw", "BB_WEB_PORT", "8123", "BB_SERVER_TOKEN", "env-token"));
+        assertEquals("127.0.0.1", cfg.web().bind());
+        assertEquals(8123, cfg.web().port());
+        assertEquals("yaml", cfg.db().username());
+        assertEquals("env-pw", cfg.db().password());
+        assertEquals("env-token", cfg.serverAuth().token());
+        assertEquals("MyServer", cfg.admin().serverName());
+    }
+
+    @Test
+    void configWorksWithoutFileWhenEnvIsComplete() {
+        AppConfig cfg = AppConfig.load(Path.of("does-not-exist.yml"), Map.of("BB_DB_URL", "jdbc:mysql://env/db"));
+        assertEquals("jdbc:mysql://env/db", cfg.db().jdbcUrl());
+    }
+
+    @Test
+    void configRejectsMissingDbUrlAndBadPort() {
+        assertThrows(IllegalStateException.class, () -> AppConfig.load(Path.of("does-not-exist.yml"), Map.of()));
+        assertThrows(IllegalStateException.class,
+                () -> AppConfig.load(Path.of("does-not-exist.yml"), Map.of("BB_DB_URL", "jdbc:x", "BB_WEB_PORT", "abc")));
+    }
+
+    // ---------------------------------------------------------------- Eventbus
+
+    @Test
+    void serverEventsReachOnlyTheAddressedServer() throws Exception {
+        LiveBus.Subscriber lobby = LiveBus.subscribeServer("lobby");
+        LiveBus.Subscriber city = LiveBus.subscribeServer("city");
+        LiveBus.Subscriber admin = LiveBus.subscribe();
+        try {
+            LiveBus.publishToServer("lobby", "commands");
+            assertEquals("commands", lobby.poll(100).event());
+            assertNull(city.poll(50));
+            assertNull(admin.poll(50), "admin browsers do not get server events");
+
+            LiveBus.publishToAllServers("bans");
+            assertEquals("bans", lobby.poll(100).event());
+            assertEquals("bans", city.poll(100).event());
+
+            LiveBus.publishInvalidate("players", " Bans ");
+            assertEquals("{\"targets\":[\"players\",\"bans\"]}", admin.poll(100).dataJson());
+            assertNull(lobby.poll(50));
+            assertEquals(1, LiveBus.serverConnections("lobby"));
+        } finally {
+            LiveBus.unsubscribe(lobby);
+            LiveBus.unsubscribe(city);
+            LiveBus.unsubscribe(admin);
+        }
+        assertEquals(0, LiveBus.serverConnections("lobby"));
+    }
+
+    // ---------------------------------------------------------------- HTTP-Helfer und Escaping
+
+    @Test
+    void backParameterOnlyAllowsLocalPaths() {
+        assertEquals("/admin/bans", HttpApiServer.safeBack("/admin/bans"));
+        assertEquals("/admin/players", HttpApiServer.safeBack("https://evil.example"));
+        assertEquals("/admin/players", HttpApiServer.safeBack("//evil.example"));
+        assertEquals("/admin/players", HttpApiServer.safeBack("/\\evil.example"));
+        assertEquals("/admin/players", HttpApiServer.safeBack(null));
+    }
+
+    @Test
+    void formParsingDecodesAndKeepsFirstValue() {
+        Map<String, String> f = HttpApiServer.parseForm("a=1&b=hello+world&c=%C3%A4&a=2&empty");
+        assertEquals("1", f.get("a"));
+        assertEquals("hello world", f.get("b"));
+        assertEquals("ä", f.get("c"));
+        assertEquals("", f.get("empty"));
+    }
+
+    @Test
+    void htmlEscapingCoversAttributesAndText() {
+        assertEquals("&lt;script&gt;&quot;x&quot; &#39;y&#39; &amp;", AdminUiUtil.esc("<script>\"x\" 'y' &"));
+        assertEquals("", AdminUiUtil.esc(null));
+        assertEquals("MS", AdminUiUtil.initials("max_steve"));
+        assertEquals("R", AdminUiUtil.initials("root"));
+    }
+}

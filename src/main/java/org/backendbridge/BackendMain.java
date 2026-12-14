@@ -13,7 +13,7 @@ import java.nio.file.Path;
  * Boot:
  * - ensure external config exists (create template if missing)
  * - load external config
- * - connect DB
+ * - connect DB and migrate schema (Flyway)
  * - ensure root exists
  * - start HTTP server
  * - start console commands (/stop, stop, exit, quit, resetroot <pw>)
@@ -34,8 +34,10 @@ public final class BackendMain {
 
         Db db = new Db(cfg.db());
         Runtime.getRuntime().addShutdownHook(new Thread(() -> shutdown(null, db), "bb-shutdown"));
+        db.migrate();
 
-        AuthService serverAuth = new AuthService(cfg.serverAuth());
+        ServerAuth serverAuth = new ServerAuth(cfg.serverAuth(), db);
+        ServersRepository serversRepo = new ServersRepository(db, serverAuth);
 
         UsersRepository usersRepo = new UsersRepository(db);
         usersRepo.ensureRootExists(cfg.admin().rootPasswordHash());
@@ -66,6 +68,7 @@ public final class BackendMain {
                 metricsRepo,
                 presenceRepo,
                 commandsRepo,
+                serversRepo,
                 adminRepo
         );
 

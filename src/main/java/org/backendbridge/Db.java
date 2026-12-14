@@ -2,6 +2,7 @@ package org.backendbridge;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import org.flywaydb.core.Flyway;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -32,6 +33,19 @@ public final class Db implements AutoCloseable {
         hc.addDataSourceProperty("prepStmtCacheSqlLimit", "2048");
 
         this.ds = new HikariDataSource(hc);
+    }
+
+    /**
+     * Bringt das Schema auf den neuesten Stand (src/main/resources/db/migration).
+     * Bestehende Datenbanken ohne Flyway-Historie werden als Version 1 übernommen.
+     */
+    public void migrate() {
+        Flyway.configure()
+                .dataSource(ds)
+                .baselineOnMigrate(true)
+                .baselineVersion("1")
+                .load()
+                .migrate();
     }
 
     public Connection getConnection() throws Exception {

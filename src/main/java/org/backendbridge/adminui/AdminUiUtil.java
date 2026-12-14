@@ -3,13 +3,11 @@ package org.backendbridge.adminui;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
-import java.util.zip.CRC32;
+import java.text.NumberFormat;
+import java.util.Locale;
 
 /**
- * Admin UI utilities:
- * - escaping
- * - formatting
- * - deterministic avatars
+ * Helfer für die Admin-Oberfläche: Escaping, Formatierung, Übersetzung.
  */
 public final class AdminUiUtil {
 
@@ -24,24 +22,26 @@ public final class AdminUiUtil {
     }
 
     public static String urlEncode(String s) {
-        if (s == null) return "";
-        return URLEncoder.encode(s, StandardCharsets.UTF_8);
+        return s == null ? "" : URLEncoder.encode(s, StandardCharsets.UTF_8);
+    }
+
+    /** Text je nach Sprache. */
+    public static String t(Lang lang, String de, String en) {
+        return lang == Lang.EN ? en : de;
+    }
+
+    public static String num(Lang lang, long n) {
+        return NumberFormat.getIntegerInstance(lang == Lang.EN ? Locale.US : Locale.GERMANY).format(n);
     }
 
     public static String formatSeconds(long seconds) {
-        if (seconds <= 0) return "0s";
-        long s = seconds;
-        long d = s / 86400;
-        s %= 86400;
-        long h = s / 3600;
-        s %= 3600;
-        long m = s / 60;
-        s %= 60;
-
-        if (d > 0) return d + "d " + h + "h";
-        if (h > 0) return h + "h " + m + "m";
-        if (m > 0) return m + "m " + s + "s";
-        return s + "s";
+        if (seconds <= 0) return "0 m";
+        long d = seconds / 86400;
+        long h = (seconds % 86400) / 3600;
+        long m = (seconds % 3600) / 60;
+        if (d > 0) return d + " d " + h + " h";
+        if (h > 0) return h + " h " + m + " m";
+        return Math.max(m, 1) + " m";
     }
 
     public static String esc(String s) {
@@ -49,31 +49,21 @@ public final class AdminUiUtil {
         return s.replace("&", "&amp;")
                 .replace("<", "&lt;")
                 .replace(">", "&gt;")
-                .replace("\"", "&quot;");
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 
+    /** Attribute werden genauso maskiert wie Text; eigener Name zur Lesbarkeit. */
     public static String escAttr(String s) {
-        if (s == null) return "";
-        return esc(s).replace("'", "&#39;");
+        return esc(s);
     }
 
-    public static long stableHash(String s) {
-        if (s == null) return 0;
-        CRC32 crc = new CRC32();
-        crc.update(s.getBytes(StandardCharsets.UTF_8));
-        return crc.getValue();
-    }
-
-    public static String minecraftAvatarUrl32(String seed) {
-        String[] skins = {
-                "Steve", "Alex", "Notch", "Jeb_", "Dinnerbone",
-                "Herobrine", "Grumm", "Creeper", "Enderman", "Zombie"
-        };
-
-        long h = stableHash(seed);
-        int idx = (int) (Math.floorMod(h, skins.length));
-        String name = skins[idx];
-
-        return "https://minotar.net/avatar/" + urlEncode(name) + "/32";
+    /** Ein bis zwei Buchstaben für das Monogramm eines Namens. */
+    public static String initials(String name) {
+        if (name == null || name.isBlank()) return "?";
+        String[] parts = name.trim().split("[\s._-]+");
+        String a = parts[0].substring(0, 1);
+        String b = parts.length > 1 && !parts[1].isEmpty() ? parts[1].substring(0, 1) : "";
+        return (a + b).toUpperCase(Locale.ROOT);
     }
 }

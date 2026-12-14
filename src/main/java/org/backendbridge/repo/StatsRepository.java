@@ -80,7 +80,7 @@ public final class StatsRepository {
         try (PreparedStatement ps = c.prepareStatement(
                 "INSERT INTO players(xuid, last_name, last_seen_at) VALUES(?, ?, CURRENT_TIMESTAMP(3)) " +
                         "ON DUPLICATE KEY UPDATE " +
-                        "last_name=VALUES(last_name), " +
+                        "last_name=IF(VALUES(last_name)='Unknown', COALESCE(players.last_name, 'Unknown'), VALUES(last_name)), " +
                         "last_seen_at=CURRENT_TIMESTAMP(3)"
         )) {
             ps.setString(1, xuid);

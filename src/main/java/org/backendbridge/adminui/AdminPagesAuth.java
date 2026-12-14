@@ -1,524 +1,316 @@
 package org.backendbridge.adminui;
 
 import org.backendbridge.repo.AdminRepository;
+import org.backendbridge.repo.ServersRepository;
+import org.backendbridge.repo.UsersRepository;
 
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.Map;
 
-import static org.backendbridge.adminui.AdminComponents.*;
-import static org.backendbridge.adminui.AdminIcons.*;
-import static org.backendbridge.adminui.AdminPageChrome.pageEndWithAppScript;
-import static org.backendbridge.adminui.AdminPageChrome.pageStart;
 import static org.backendbridge.adminui.AdminUiUtil.*;
+import static org.backendbridge.adminui.Layout.*;
 
-final class AdminPagesAuth {
+/**
+ * Verwaltungsseiten: Login, Konto, Benutzer, Rollen, Server, Audit-Log.
+ */
+public final class AdminPagesAuth {
 
     private AdminPagesAuth() {}
 
-    static String login(String serverName, Lang lang, String err) {
-        String tLoginFailedTitle = (lang == Lang.DE) ? "Login fehlgeschlagen" : "Login failed";
-        String tLoginFailedBody = (lang == Lang.DE) ? "Username oder Passwort ist falsch." : "Username or password is wrong.";
-        String tAdminLogin = "Admin Login";
-        String tUsername = "Username";
-        String tPassword = (lang == Lang.DE) ? "Passwort" : "Password";
-        String tButton = "LOGIN";
+    // ---------------------------------------------------------------- Login
 
-        String errorBox = "";
-        if ("bad_credentials".equalsIgnoreCase(err)) {
-            errorBox = """
-                <div class="alert">
-                  <b>%s</b>
-                  <div style="opacity:.75">%s</div>
-                </div>
-                """.formatted(esc(tLoginFailedTitle), esc(tLoginFailedBody));
-        }
+    /** {@code err}: bad_credentials oder throttled. */
+    public static String login(String serverName, Lang lang, String err) {
+        String alert = switch (err == null ? "" : err) {
+            case "bad_credentials" -> t(lang, "Benutzername oder Passwort stimmt nicht", "Username or password is wrong");
+            case "throttled" -> t(lang, "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen",
+                    "Too many failed attempts. Try again in 15 minutes");
+            default -> "";
+        };
 
-        String deOn = (lang == Lang.DE) ? "active" : "";
-        String enOn = (lang == Lang.EN) ? "active" : "";
-
-        StringBuilder html = new StringBuilder(40_000);
-        html.append(pageStart("Login • " + esc(serverName)));
-
-        html.append("""
-            <div class="bb-loginWrap">
-              <section class="bb-loginCard bb-reveal">
-                <div class="bb-loginLeft">
-                  <div class="bb-illus" aria-hidden="true">
-                    <div class="bb-illusIcon">
-                      %s
-                    </div>
-                  </div>
-                </div>
-
-                <div class="bb-loginRight">
-                  <div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:10px">
-                    <a class="btn %s" href="/admin/lang?set=de&back=/admin/login">DE</a>
-                    <a class="btn %s" href="/admin/lang?set=en&back=/admin/login">EN</a>
-                  </div>
-
-                  <div class="bb-loginTitle">%s</div>
+        String body = """
+            <main class="login">
+              <div class="login-box">
+                <div class="brand brand-lg">%s<span class="brand-text"><span class="brand-name">BackendBridge</span><span class="brand-sub">%s</span></span></div>
+                <h1>%s</h1>
+                %s
+                <form class="stack" method="post" action="/admin/login">
                   %s
-
-                  <form method="post" action="/admin/login" class="form" style="gap:12px">
-                    <label class="bb-floatField">
-                      <span class="bb-inputIcon">%s</span>
-                      <input name="username" placeholder=" " autocomplete="username" required>
-                      <span class="bb-floatLabel">%s</span>
-                    </label>
-
-                    <label class="bb-floatField">
-                      <span class="bb-inputIcon">%s</span>
-                      <input type="password" name="password" placeholder=" " autocomplete="current-password" required>
-                      <span class="bb-floatLabel">%s</span>
-                    </label>
-
-                    <button class="bb-loginBtn" type="submit">%s</button>
-                  </form>
-                </div>
-              </section>
-            </div>
-            """.formatted(
-                iconDesktop(),
-                deOn, enOn,
-                esc(tAdminLogin),
-                errorBox,
-                iconMail(), esc(tUsername),
-                iconLock(), esc(tPassword),
-                esc(tButton)
-        ));
-
-        html.append(pageEndWithAppScript());
-        return html.toString();
-    }
-
-    static String messageBox(Lang lang, String ok, String err) {
-        String tOk = "OK";
-        String tError = (lang == Lang.DE) ? "Fehler" : "Error";
-
-        if (ok != null && !ok.isBlank()) {
-            return """
-                <div class="alert"><b>%s</b><div style="opacity:.8">%s</div></div>
-                """.formatted(esc(tOk), esc(ok));
-        }
-        if (err != null && !err.isBlank()) {
-            return """
-                <div class="alert"><b>%s</b><div style="opacity:.8">%s</div></div>
-                """.formatted(esc(tError), esc(err));
-        }
-        return "";
-    }
-
-    static String account(String serverName, Lang lang, String msgHtml, String username) {
-        String tTitle = (lang == Lang.DE) ? "Konto" : "Account";
-        String tSubtitle = (lang == Lang.DE) ? "Passwort ändern" : "Change your password";
-        String tSignedInAs = (lang == Lang.DE) ? "Angemeldet als" : "Signed in as";
-        String tChangePassword = (lang == Lang.DE) ? "Passwort ändern" : "Change password";
-        String phCurrent = (lang == Lang.DE) ? "aktuelles Passwort" : "current password";
-        String phNew = (lang == Lang.DE) ? "neues Passwort (min 8)" : "new password (min 8)";
-        String phRepeat = (lang == Lang.DE) ? "neues Passwort wiederholen" : "repeat new password";
-        String tUpdate = (lang == Lang.DE) ? "Passwort aktualisieren" : "Update password";
-
-        StringBuilder html = new StringBuilder(80_000);
-        html.append(pageStart(tTitle + " • " + esc(serverName)));
-        html.append(appShellStart("account", serverName, lang));
-        html.append(heroCenter(tTitle, tSubtitle));
-
-        html.append("""
-            <section class="card bb-reveal">
-              <div class="cardHead"><div><b>%s</b></div></div>
-              <div class="pad mono">%s</div>
-            </section>
-            """.formatted(esc(tSignedInAs), esc(username == null ? "" : username)));
-
-        html.append("""
-            <section class="card bb-reveal">
-              <div class="cardHead"><div><b>%s</b></div></div>
-              <div class="pad">
-                %s
-                <form method="post" action="/admin/account/password" class="form" style="max-width:520px">
-                  <input class="inp" type="password" name="currentPassword" placeholder="%s" required>
-                  <input class="inp" type="password" name="newPassword" placeholder="%s" required>
-                  <input class="inp" type="password" name="newPassword2" placeholder="%s" required>
-                  <div style="display:flex; justify-content:flex-end">
-                    <button class="btn primary" type="submit">%s</button>
-                  </div>
+                  %s
+                  <button class="btn btn-primary btn-block" type="submit">%s</button>
                 </form>
-              </div>
-            </section>
-            """.formatted(
-                esc(tChangePassword),
-                msgHtml == null ? "" : msgHtml,
-                escAttr(phCurrent),
-                escAttr(phNew),
-                escAttr(phRepeat),
-                esc(tUpdate)
-        ));
-
-        html.append(appShellEnd());
-        html.append(pageEndWithAppScript());
-        return html.toString();
-    }
-
-    static String users(
-            String serverName,
-            Lang lang,
-            String msgHtml,
-            String roleOptionsHtml,
-            String userOptionsHtmlNonRoot,
-            String userRowsHtml
-    ) {
-        String tTitle = (lang == Lang.DE) ? "Benutzer" : "Users";
-        String tSubtitle = (lang == Lang.DE) ? "Web-Accounts und Rollen" : "Created web accounts and their roles";
-        String tNewUser = (lang == Lang.DE) ? "Neuer Benutzer" : "New user";
-        String tCreate = (lang == Lang.DE) ? "Erstellen" : "Create";
-        String tUpdateRoleReset = (lang == Lang.DE) ? "Rolle ändern / Passwort zurücksetzen" : "Update role / reset password";
-        String tSetRole = (lang == Lang.DE) ? "Rolle setzen" : "Set role";
-        String tResetPassword = (lang == Lang.DE) ? "Passwort zurücksetzen" : "Reset password";
-        String tWebUsers = (lang == Lang.DE) ? "Web Benutzer" : "Web Users";
-
-        String phPass = (lang == Lang.DE) ? "passwort" : "password";
-        String phNewPass = (lang == Lang.DE) ? "neues Passwort" : "new password";
-
-        StringBuilder html = new StringBuilder(190_000);
-        html.append(pageStart(tTitle + " • " + esc(serverName)));
-        html.append(appShellStart("users", serverName, lang));
-        html.append(heroCenter(tTitle, tSubtitle));
-
-        html.append("""
-            <section class="card bb-reveal" id="bbNewUser">
-              <div class="pad">
-                %s
-                <div style="display:grid; gap:14px; grid-template-columns:repeat(2,minmax(0,1fr));">
-                  <div class="card">
-                    <div class="cardHead"><div><b>%s</b></div></div>
-                    <div class="pad">
-                      <form method="post" action="/admin/users/create" class="form">
-                        <input class="inp" name="username" placeholder="username" required>
-                        <input class="inp" name="password" type="password" placeholder="%s" required>
-                        <select class="inp" name="roleId" required>
-                          %s
-                        </select>
-                        <button class="btn primary" type="submit">%s</button>
-                      </form>
-                    </div>
-                  </div>
-
-                  <div class="card">
-                    <div class="cardHead"><div><b>%s</b></div></div>
-                    <div class="pad">
-                      <form method="post" action="/admin/users/role/set" class="form" style="margin-bottom:12px">
-                        <select class="inp" name="username" required>
-                          %s
-                        </select>
-                        <select class="inp" name="roleId" required>
-                          %s
-                        </select>
-                        <button class="btn primary" type="submit">%s</button>
-                        <div class="mono" style="opacity:.75">root is excluded and cannot be modified.</div>
-                      </form>
-
-                      <form method="post" action="/admin/users/reset" class="form">
-                        <select class="inp" name="username" required>
-                          %s
-                        </select>
-                        <input class="inp" name="password" type="password" placeholder="%s" required>
-                        <button class="btn danger" type="submit">%s</button>
-                        <div class="mono" style="opacity:.75">root is excluded and cannot be modified.</div>
-                      </form>
-                    </div>
-                  </div>
+                <div class="lang lang-inline" role="group" aria-label="%s">
+                  <a href="/admin/lang?set=de&amp;back=/admin/login" class="%s" hreflang="de">DE</a>
+                  <a href="/admin/lang?set=en&amp;back=/admin/login" class="%s" hreflang="en">EN</a>
                 </div>
               </div>
-            </section>
+            </main>
             """.formatted(
-                msgHtml == null ? "" : msgHtml,
-                esc(tNewUser),
-                escAttr(phPass),
-                roleOptionsHtml == null ? "" : roleOptionsHtml,
-                esc(tCreate),
-
-                esc(tUpdateRoleReset),
-                userOptionsHtmlNonRoot == null ? "" : userOptionsHtmlNonRoot,
-                roleOptionsHtml == null ? "" : roleOptionsHtml,
-                esc(tSetRole),
-
-                userOptionsHtmlNonRoot == null ? "" : userOptionsHtmlNonRoot,
-                escAttr(phNewPass),
-                esc(tResetPassword)
-        ));
-
-        html.append(tableStart(tWebUsers, "<a class='btn primary' href='#bbNewUser'>" + esc(tNewUser) + "</a>",
-                new Th((lang == Lang.DE) ? "Benutzer" : "User", "text"),
-                new Th("Role", "text"),
-                new Th("Status", "text")
-        ));
-        html.append(userRowsHtml == null ? "" : userRowsHtml);
-        html.append(tableEnd());
-
-        html.append(appShellEnd());
-        html.append(pageEndWithAppScript());
-        return html.toString();
+                AdminIcons.mark(),
+                esc(serverName),
+                esc(t(lang, "Anmelden", "Sign in")),
+                alert.isBlank() ? "" : "<p class=\"alert\" role=\"alert\">" + esc(alert) + "</p>",
+                field(t(lang, "Benutzername", "Username"), "<input class=\"input\" name=\"username\" autocomplete=\"username\" autofocus required>", null),
+                field(t(lang, "Passwort", "Password"), "<input class=\"input\" type=\"password\" name=\"password\" autocomplete=\"current-password\" required>", null),
+                esc(t(lang, "Anmelden", "Sign in")),
+                esc(t(lang, "Sprache", "Language")),
+                lang == Lang.DE ? "on" : "",
+                lang == Lang.EN ? "on" : ""
+        );
+        return document(lang, t(lang, "Anmelden", "Sign in") + " · " + serverName, "is-login", body);
     }
 
-    static String rolesWithPermissions(
-            String serverName,
-            Lang lang,
-            String msgHtml,
-            List<AdminRepository.WebRole> roles,
-            List<AdminRepository.WebPerm> perms,
-            Map<Long, Map<String, Boolean>> rolePerms
-    ) {
-        String tTitle = "Roles";
-        String tSubtitle = (lang == Lang.DE)
-                ? "Admin hat standardmäßig alles. Neue Rollen starten leer."
-                : "Admin has all by default. New roles start empty.";
-        String tCreateRole = (lang == Lang.DE) ? "Rolle erstellen" : "Create role";
-        String tRoleKeyPh = (lang == Lang.DE) ? "role key (z.B. moderator)" : "role key (e.g. moderator)";
-        String tDisplayNamePh = (lang == Lang.DE) ? "anzeigename (z.B. Moderator)" : "display name (e.g. Moderator)";
-        String tMatrix = (lang == Lang.DE) ? "Rechte-Matrix" : "Permissions matrix";
-        String tSaved = (lang == Lang.DE) ? "Sofort gespeichert" : "Saved instantly";
-        String tPerm = (lang == Lang.DE) ? "Berechtigung" : "Permission";
-        String tDesc = (lang == Lang.DE) ? "Beschreibung" : "Description";
+    // ---------------------------------------------------------------- Konto
 
-        StringBuilder html = new StringBuilder(220_000);
-        html.append(pageStart(tTitle + " • " + esc(serverName)));
-        html.append(appShellStart("roles", serverName, lang));
-        html.append(heroCenter(tTitle, tSubtitle));
-
-        html.append("""
-            <section class="card bb-reveal" id="bbNewRole">
-              <div class="pad">
-                %s
-                <form method="post" action="/admin/roles/create" class="form" style="max-width:520px">
-                  <input class="inp" name="roleKey" placeholder="%s" required>
-                  <input class="inp" name="displayName" placeholder="%s" required>
-                  <div style="display:flex; justify-content:flex-end">
-                    <button class="btn primary" type="submit">%s</button>
-                  </div>
-                </form>
-              </div>
-            </section>
-            """.formatted(msgHtml == null ? "" : msgHtml, escAttr(tRoleKeyPh), escAttr(tDisplayNamePh), esc(tCreateRole)));
-
-        html.append("""
-            <section class="card bb-reveal">
-              <div class="cardHead">
-                <div><b>%s</b></div>
-                <div class="mono" style="opacity:.75">%s</div>
-              </div>
-              <div class="pad" style="overflow:auto">
-                <table class="bb-permTable">
-                  <thead>
-                    <tr>
-                      <th>%s</th>
-                      <th>%s</th>
-            """.formatted(esc(tMatrix), esc(tSaved), esc(tPerm), esc(tDesc)));
-
-        if (roles != null) {
-            for (var r : roles) {
-                html.append("<th class='mono'>").append(esc(r.roleKey())).append("</th>");
-            }
-        }
-
-        html.append("""
-                    </tr>
-                  </thead>
-                  <tbody>
-            """);
-
-        if (perms != null) {
-            for (var p : perms) {
-                String pk = p.permKey();
-                html.append("<tr>")
-                        .append("<td class='mono'>").append(esc(pk)).append("</td>")
-                        .append("<td>").append(esc(p.description() == null ? "" : p.description())).append("</td>");
-
-                if (roles != null) {
-                    for (var r : roles) {
-                        boolean enabled = rolePerms != null
-                                && rolePerms.get(r.id()) != null
-                                && Boolean.TRUE.equals(rolePerms.get(r.id()).get(pk));
-
-                        html.append("""
-                            <td style="text-align:center" class="%s">
-                              <label class="bb-toggle">
-                                <input type="checkbox" data-role-id="%s" data-perm-key="%s" %s>
-                                <span class="bb-slider"></span>
-                              </label>
-                            </td>
-                            """.formatted(
-                                enabled ? "bb-permOn" : "",
-                                escAttr(String.valueOf(r.id())),
-                                escAttr(pk),
-                                enabled ? "checked" : ""
-                        ));
-                    }
-                }
-
-                html.append("</tr>");
-            }
-        }
-
-        html.append("""
-                  </tbody>
-                </table>
-              </div>
-            </section>
-            """);
-
-        html.append(appShellEnd());
-        html.append(pageEndWithAppScript());
-        return html.toString();
-    }
-
-    static String audit(String serverName, Lang lang, String msgHtml, String filtersHtml, String rowsHtml, int resultCount) {
-        String tTitle = "Audit";
-        String tSubtitle = (lang == Lang.DE) ? "Admin Aktionen (Filter)" : "Admin actions (filterable)";
-        String tResults = (lang == Lang.DE) ? "Treffer" : "Results";
-
-        StringBuilder html = new StringBuilder(160_000);
-        html.append(pageStart(tTitle + " • " + esc(serverName)));
-        html.append(appShellStart("audit", serverName, lang));
-        html.append(heroCenter(tTitle, tSubtitle));
-
-        html.append("""
-            <section class="card bb-reveal" id="bbAuditRoot">
-              <div class="pad">
-                %s
-                %s
-                <div class="mono" style="opacity:.7; margin-top:10px">%s: <span id="bbAuditCount">%d</span></div>
-              </div>
-            </section>
-            """.formatted(
-                msgHtml == null ? "" : msgHtml,
-                filtersHtml == null ? "" : filtersHtml,
-                esc(tResults),
-                Math.max(0, resultCount)
-        ));
-
-        html.append("""
-            <div class="card bb-reveal bb-tableCard">
-              <div class="cardHead">
-                <div><b>%s</b></div>
-                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap">
-                  <div class="bb-tableTools" data-bb-tabletools></div>
-                </div>
-              </div>
-              <div class="pad" style="padding:0">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>%s</th>
-                      <th>%s</th>
-                      <th>%s</th>
-                      <th>Details</th>
-                    </tr>
-                  </thead>
-                  <tbody id="bbAuditRows">
+    public static String account(PageCtx ctx, String roleName, String err) {
+        String body = "<div class=\"split\"><div class=\"split-main\">"
+                + card(ctx.t("Passwort ändern", "Change password"), null, """
                     %s
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            """.formatted(
-                esc(tTitle),
-                esc((lang == Lang.DE) ? "Zeit" : "Time"),
-                esc((lang == Lang.DE) ? "Akteur" : "Actor"),
-                esc((lang == Lang.DE) ? "Aktion" : "Action"),
-                rowsHtml == null ? "" : rowsHtml
-        ));
-
-        html.append("""
-            <script>
-              (function(){
-                const rowsEl = document.getElementById('bbAuditRows');
-                const countEl = document.getElementById('bbAuditCount');
-                if(!rowsEl) return;
-
-                async function reloadAudit(){
-                  const url = '/admin/api/live/audit' + location.search;
-                  const r = await fetch(url, { headers: { 'Accept':'application/json' } });
-                  if(!r.ok) throw new Error('HTTP ' + r.status);
-                  const j = await r.json();
-
-                  rowsEl.innerHTML = j.rowsHtml || '';
-                  if(countEl) countEl.textContent = String(j.resultCount || 0);
-                }
-
-                try{
-                  const es = new EventSource('/admin/api/live/stream');
-                  es.addEventListener('invalidate', (ev) => {
-                    try{
-                      const msg = JSON.parse(ev.data || '{}');
-                      const targets = Array.isArray(msg.targets) ? msg.targets : [];
-                      if(targets.includes('audit')){
-                        reloadAudit().catch(()=>{});
-                      }
-                    }catch(e){}
-                  });
-                }catch(e){}
-              })();
-            </script>
-            """);
-
-        html.append(appShellEnd());
-        html.append(pageEndWithAppScript());
-        return html.toString();
+                    <form class="stack form-narrow" method="post" action="/admin/account/password">
+                      %s
+                      %s
+                      %s
+                      <button class="btn btn-primary" type="submit">%s</button>
+                    </form>
+                    """.formatted(
+                        err == null || err.isBlank() ? "" : "<p class=\"alert\" role=\"alert\">" + esc(err) + "</p>",
+                        field(ctx.t("Aktuelles Passwort", "Current password"),
+                                "<input class=\"input\" type=\"password\" name=\"currentPassword\" autocomplete=\"current-password\" required>", null),
+                        field(ctx.t("Neues Passwort", "New password"),
+                                "<input class=\"input\" type=\"password\" name=\"newPassword\" minlength=\"8\" autocomplete=\"new-password\" required>",
+                                ctx.t("Mindestens 8 Zeichen", "At least 8 characters")),
+                        field(ctx.t("Neues Passwort wiederholen", "Repeat new password"),
+                                "<input class=\"input\" type=\"password\" name=\"newPassword2\" minlength=\"8\" autocomplete=\"new-password\" required>", null),
+                        esc(ctx.t("Passwort ändern", "Change password"))))
+                + "</div><div class=\"split-side\">"
+                + card(ctx.t("Angemeldet als", "Signed in as"), null, """
+                    <div class="who who-lg"><span class="avatar avatar-lg">%s</span><span><span class="who-name">%s</span><span class="who-id">%s</span></span></div>
+                    """.formatted(esc(initials(ctx.username())), esc(ctx.username()), esc(roleName)))
+                + "</div></div>";
+        return page(ctx, "account", ctx.t("Konto", "Account"), "", "", body);
     }
 
-    static String auditFilterForm(Lang lang, String actor, String action, String q, String limit) {
-        String tActor = "actor";
-        String tAction = "action";
-        String tQuery = (lang == Lang.DE) ? "suche" : "query";
-        String tLimit = "limit";
-        String tApply = (lang == Lang.DE) ? "Anwenden" : "Apply";
+    // ---------------------------------------------------------------- Benutzer
 
-        String a = actor == null ? "" : actor;
-        String ak = action == null ? "" : action;
-        String qq = q == null ? "" : q;
-        String lim = (limit == null || limit.isBlank()) ? "500" : limit;
+    public static String users(PageCtx ctx, List<UsersRepository.WebUserRow> users, List<UsersRepository.RoleOption> roles,
+                               List<String> usernamesNonRoot) {
+        StringBuilder rows = new StringBuilder();
+        for (var u : users) {
+            rows.append("<tr><td><span class=\"who\"><span class=\"avatar\">").append(esc(initials(u.username()))).append("</span>")
+                    .append("<span><span class=\"who-name\">").append(esc(u.username())).append("</span>")
+                    .append("<span class=\"who-id mono\">#").append(u.id()).append("</span></span></span></td>")
+                    .append("<td>").append(esc(u.roleName())).append(u.isProtected() ? " <span class=\"tag\">" + esc(ctx.t("Geschützt", "Protected")) + "</span>" : "").append("</td>")
+                    .append("<td><span class=\"status\">").append(u.active() ? dot("on") + esc(ctx.t("Aktiv", "Active")) : dot("off") + "<span class=\"muted\">" + esc(ctx.t("Deaktiviert", "Disabled")) + "</span>").append("</span></td></tr>");
+        }
 
-        return """
-            <form method="get" action="/admin/audit" class="form" style="gap:10px; max-width:900px">
-              <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px">
-                <input class="inp" name="actor" placeholder="%s" value="%s">
-                <input class="inp" name="action" placeholder="%s" value="%s">
-                <input class="inp" name="q" placeholder="%s" value="%s">
-                <input class="inp" name="limit" placeholder="%s" value="%s">
-              </div>
-              <div style="display:flex; justify-content:flex-end">
-                <button class="btn primary" type="submit">%s</button>
-              </div>
+        String roleOpts = options(roles.stream().map(r -> new String[]{String.valueOf(r.id()), r.displayName()}).toList());
+        String userOpts = options(usernamesNonRoot.stream().map(u -> new String[]{u, u}).toList());
+
+        String forms = card(ctx.t("Neuer Benutzer", "New user"), null, """
+                <form class="stack" method="post" action="/admin/users/create">
+                  %s
+                  %s
+                  %s
+                  <button class="btn btn-primary" type="submit">%s</button>
+                </form>
+                """.formatted(
+                field(ctx.t("Benutzername", "Username"), "<input class=\"input\" name=\"username\" maxlength=\"64\" autocomplete=\"off\" required>", null),
+                field(ctx.t("Passwort", "Password"), "<input class=\"input\" type=\"password\" name=\"password\" minlength=\"8\" autocomplete=\"new-password\" required>",
+                        ctx.t("Mindestens 8 Zeichen", "At least 8 characters")),
+                field(ctx.t("Rolle", "Role"), "<select class=\"input\" name=\"roleId\" required>" + roleOpts + "</select>", null),
+                esc(ctx.t("Benutzer anlegen", "Create user"))))
+                + card(ctx.t("Benutzer ändern", "Change user"), esc(ctx.t("root ist ausgenommen", "root is excluded")), """
+                <form class="stack" method="post" action="/admin/users/role/set">
+                  %s
+                  %s
+                  <button class="btn" type="submit">%s</button>
+                </form>
+                <hr>
+                <form class="stack" method="post" action="/admin/users/reset" data-confirm="%s">
+                  %s
+                  %s
+                  <button class="btn btn-danger" type="submit">%s</button>
+                </form>
+                """.formatted(
+                field(ctx.t("Benutzer", "User"), "<select class=\"input\" name=\"username\" required>" + userOpts + "</select>", null),
+                field(ctx.t("Neue Rolle", "New role"), "<select class=\"input\" name=\"roleId\" required>" + roleOpts + "</select>", null),
+                esc(ctx.t("Rolle setzen", "Set role")),
+                esc(ctx.t("Passwort zurücksetzen? Der Benutzer wird überall abgemeldet.", "Reset password? The user is signed out everywhere.")),
+                field(ctx.t("Benutzer", "User"), "<select class=\"input\" name=\"username\" required>" + userOpts + "</select>", null),
+                field(ctx.t("Neues Passwort", "New password"), "<input class=\"input\" type=\"password\" name=\"password\" minlength=\"8\" autocomplete=\"new-password\" required>", null),
+                esc(ctx.t("Passwort zurücksetzen", "Reset password"))));
+
+        String table = table(ctx.lang(), ctx.t("Web-Benutzer", "Web users"), null, null, rows.toString(), ctx.t("Keine Benutzer", "No users"),
+                ctx.t("Benutzer", "User"), ctx.t("Rolle", "Role"), "Status");
+
+        String body = "<div class=\"split\"><div class=\"split-main\">" + table + "</div><div class=\"split-side\">" + forms + "</div></div>";
+        return page(ctx, "users", ctx.t("Benutzer", "Users"),
+                esc(ctx.t("Zugänge zum Admin-Panel und ihre Rollen", "Admin panel accounts and their roles")), "", body);
+    }
+
+    private static String options(List<String[]> valueAndLabel) {
+        if (valueAndLabel.isEmpty()) return "<option value=\"\" disabled selected>–</option>";
+        StringBuilder sb = new StringBuilder();
+        for (String[] o : valueAndLabel) sb.append("<option value=\"").append(esc(o[0])).append("\">").append(esc(o[1])).append("</option>");
+        return sb.toString();
+    }
+
+    // ---------------------------------------------------------------- Rollen
+
+    public static String roles(PageCtx ctx, List<AdminRepository.WebRole> roles, List<AdminRepository.WebPerm> perms,
+                               Map<Long, Map<String, Boolean>> rolePerms) {
+        String create = card(ctx.t("Neue Rolle", "New role"), esc(ctx.t("Startet ohne Rechte", "Starts without permissions")), """
+            <form class="inline-form" method="post" action="/admin/roles/create">
+              %s
+              %s
+              <button class="btn btn-primary" type="submit">%s</button>
             </form>
             """.formatted(
-                escAttr(tActor), escAttr(a),
-                escAttr(tAction), escAttr(ak),
-                escAttr(tQuery), escAttr(qq),
-                escAttr(tLimit), escAttr(lim),
-                esc(tApply)
-        );
+                field(ctx.t("Schlüssel", "Key"), "<input class=\"input\" name=\"roleKey\" maxlength=\"64\" pattern=\"[a-z0-9_-]+\" placeholder=\"moderator\" required>", null),
+                field(ctx.t("Anzeigename", "Display name"), "<input class=\"input\" name=\"displayName\" maxlength=\"64\" placeholder=\"Moderator\" required>", null),
+                esc(ctx.t("Rolle anlegen", "Create role"))));
+
+        StringBuilder head = new StringBuilder("<th scope=\"col\">" + esc(ctx.t("Recht", "Permission")) + "</th>");
+        for (var r : roles) head.append("<th scope=\"col\" class=\"center\">").append(esc(r.displayName())).append("</th>");
+
+        StringBuilder rows = new StringBuilder();
+        for (var p : perms) {
+            rows.append("<tr><th scope=\"row\"><span class=\"perm-key mono\">").append(esc(p.permKey())).append("</span>")
+                    .append("<span class=\"perm-desc\">").append(esc(p.description())).append("</span></th>");
+            for (var r : roles) {
+                boolean on = Boolean.TRUE.equals(rolePerms.getOrDefault(r.id(), Map.of()).get(p.permKey()));
+                rows.append("<td class=\"center\"><input class=\"switch\" type=\"checkbox\" data-role-id=\"").append(r.id())
+                        .append("\" data-perm-key=\"").append(esc(p.permKey())).append('"').append(on ? " checked" : "")
+                        .append(" aria-label=\"").append(esc(r.displayName() + ": " + p.permKey())).append("\"></td>");
+            }
+            rows.append("</tr>");
+        }
+
+        String matrix = """
+            <section class="card card-table">
+              <div class="card-head"><h2>%s</h2><div class="card-meta">%s</div></div>
+              <div class="table-wrap"><table class="matrix"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>
+            </section>
+            """.formatted(esc(ctx.t("Rechte", "Permissions")), esc(ctx.t("Änderungen werden sofort gespeichert", "Changes are saved instantly")), head, rows);
+
+        return page(ctx, "roles", ctx.t("Rollen", "Roles"),
+                esc(ctx.t("Admin hat standardmäßig alle Rechte", "Admin has every permission by default")), "", matrix + create);
     }
 
-    static String auditRow(String createdAtIso, String actorUsername, String actionKey, String details, long id) {
-        String at = createdAtIso == null ? "" : createdAtIso;
-        String actor = actorUsername == null ? "" : actorUsername;
-        String act = actionKey == null ? "" : actionKey;
-        String det = details == null ? "" : details;
+    // ---------------------------------------------------------------- Server
 
-        return """
-            <tr data-id="%s">
-              <td class="mono" data-iso="%s" data-sort="%s"></td>
-              <td class="mono">%s</td>
-              <td class="mono">%s</td>
-              <td>%s</td>
-            </tr>
+    /** {@code newToken}: frisch erzeugtes Token, wird genau einmal angezeigt. */
+    public static String servers(PageCtx ctx, List<ServersRepository.ServerRow> servers, Map<String, Integer> pushConnections,
+                                 String newTokenFor, String newToken, boolean sharedTokenActive) {
+        StringBuilder out = new StringBuilder();
+
+        if (newToken != null) {
+            out.append(card(ctx.t("Neues Token für ", "New token for ") + newTokenFor, null, """
+                <p>%s</p>
+                <div class="secret"><code class="mono">%s</code><button class="btn" type="button" data-copy="%s">%s<span>%s</span></button></div>
+                """.formatted(
+                    esc(ctx.t("Jetzt kopieren und im Plugin als Bearer-Token eintragen. Es wird nicht noch einmal angezeigt.",
+                            "Copy it now and set it as bearer token in the plugin. It will not be shown again.")),
+                    esc(newToken), esc(newToken), AdminIcons.copy(), esc(ctx.t("Kopieren", "Copy"))), "card-key"));
+        }
+
+        StringBuilder rows = new StringBuilder();
+        long now = System.currentTimeMillis();
+        for (var s : servers) {
+            boolean fresh = s.lastSeenAt() != null && now - s.lastSeenAt().getTime() < 90_000;
+            int push = pushConnections.getOrDefault(s.serverKey(), 0);
+            String token = switch (s.tokenState()) {
+                case OWN -> "<span class=\"tag\">" + esc(ctx.t("Eigenes Token", "Own token")) + "</span>";
+                case LEGACY_PLAIN -> "<span class=\"tag tag-warn\">" + esc(ctx.t("Klartext, bitte erneuern", "Plain text, please rotate")) + "</span>";
+                case REVOKED -> "<span class=\"tag\">" + esc(ctx.t("Gesperrt", "Revoked")) + "</span>";
+            };
+            String key = esc(s.serverKey());
+            rows.append("<tr>")
+                    .append("<td><span class=\"status\">").append(dot(fresh ? "on" : "off")).append("<span class=\"mono\">").append(key).append("</span></span></td>")
+                    .append("<td>").append(token).append("</td>")
+                    .append("<td class=\"num\">").append(s.playersOnline()).append("</td>")
+                    .append("<td>").append(push > 0 ? esc(ctx.t("Verbunden", "Connected")) : "<span class=\"muted\">" + esc(ctx.t("Polling", "Polling")) + "</span>").append("</td>")
+                    .append("<td data-sort=\"").append(esc(iso(s.lastSeenAt()))).append("\">").append(time(iso(s.lastSeenAt()), true)).append("</td>")
+                    .append("<td class=\"actions\">")
+                    .append("<form method=\"post\" action=\"/admin/servers/rotate\" data-confirm=\"").append(esc(ctx.t("Neues Token erzeugen? Das alte gilt sofort nicht mehr.", "Create a new token? The old one stops working right away."))).append("\">")
+                    .append("<input type=\"hidden\" name=\"serverKey\" value=\"").append(key).append("\"><button class=\"btn btn-sm\" type=\"submit\">").append(AdminIcons.key()).append("<span>").append(esc(ctx.t("Neues Token", "New token"))).append("</span></button></form>");
+            if (s.tokenState() != ServersRepository.TokenState.REVOKED) {
+                rows.append("<form method=\"post\" action=\"/admin/servers/revoke\" data-confirm=\"").append(esc(ctx.t("Token sperren? Der Server kann sich dann nur noch mit dem gemeinsamen Token anmelden.", "Revoke token? The server can then only use the shared token."))).append("\">")
+                        .append("<input type=\"hidden\" name=\"serverKey\" value=\"").append(key).append("\"><button class=\"btn btn-sm btn-ghost\" type=\"submit\">").append(esc(ctx.t("Sperren", "Revoke"))).append("</button></form>");
+            }
+            rows.append("</td></tr>");
+        }
+
+        out.append(table(ctx.lang(), ctx.t("Spielserver", "Game servers"), null, null, rows.toString(),
+                ctx.t("Noch keine Server", "No servers yet"),
+                "Server", "Token", ctx.t("#Online", "#Online"), "Push", ctx.t("Zuletzt gesehen", "Last seen"), ctx.t("Aktionen", "Actions")));
+
+        out.append(card(ctx.t("Server anlegen", "Add server"), null, """
+            <form class="inline-form" method="post" action="/admin/servers/create">
+              %s
+              <button class="btn btn-primary" type="submit">%s</button>
+            </form>
             """.formatted(
-                escAttr(String.valueOf(id)),
-                escAttr(at),
-                escAttr(at),
-                esc(actor),
-                esc(act),
-                esc(det)
-        );
+                field(ctx.t("Server-Schlüssel", "Server key"),
+                        "<input class=\"input\" name=\"serverKey\" maxlength=\"64\" pattern=\"[a-z0-9][a-z0-9_\\-]{1,63}\" placeholder=\"citybuild-1\" required>",
+                        ctx.t("Wie im Plugin als serverKey eingetragen", "As configured as serverKey in the plugin")),
+                esc(ctx.t("Anlegen und Token erzeugen", "Create and issue token")))));
+
+        String sub = esc(sharedTokenActive
+                ? ctx.t("Das gemeinsame Token aus backend.yml ist noch aktiv. Sobald alle Server ein eigenes Token haben, kann es raus.",
+                "The shared token from backend.yml is still active. Remove it once every server has its own token.")
+                : ctx.t("Jeder Server meldet sich mit seinem eigenen Token an", "Every server signs in with its own token"));
+        return page(ctx, "servers", ctx.t("Server", "Servers"), sub, "", out.toString());
+    }
+
+    private static String iso(Timestamp ts) {
+        return ts == null ? "" : ts.toInstant().toString();
+    }
+
+    // ---------------------------------------------------------------- Audit
+
+    public static String audit(PageCtx ctx, String actor, String action, String q, int limit, String rowsHtml, int resultCount) {
+        String filters = """
+            <form class="filters" method="get" action="/admin/audit">
+              %s
+              %s
+              %s
+              %s
+              <button class="btn" type="submit">%s</button>
+            </form>
+            """.formatted(
+                field(ctx.t("Akteur", "Actor"), "<input class=\"input\" name=\"actor\" value=\"" + esc(actor) + "\">", null),
+                field(ctx.t("Aktion", "Action"), "<input class=\"input\" name=\"action\" value=\"" + esc(action) + "\" placeholder=\"players.ban\">", null),
+                field(ctx.t("Details enthalten", "Details contain"), "<input class=\"input\" name=\"q\" value=\"" + esc(q) + "\">", null),
+                field(ctx.t("Anzahl", "Limit"), limitSelect(limit), null),
+                esc(ctx.t("Filtern", "Filter")));
+
+        String table = table(ctx.lang(), ctx.t("Einträge", "Entries"), "audit", "/admin/api/live/audit", rowsHtml,
+                ctx.t("Keine Einträge für diesen Filter", "No entries for this filter"),
+                ctx.t("Zeit", "Time"), ctx.t("Akteur", "Actor"), ctx.t("Aktion", "Action"), "Details");
+
+        String sub = "<span data-stat=\"resultCount\">" + esc(num(ctx.lang(), resultCount)) + "</span> "
+                + esc(ctx.t("Einträge, neueste zuerst", "entries, newest first"));
+        return page(ctx, "audit", ctx.t("Audit-Log", "Audit log"), sub, "", card(null, null, filters) + table);
+    }
+
+    private static String limitSelect(int limit) {
+        StringBuilder sb = new StringBuilder("<select class=\"input\" name=\"limit\">");
+        for (int v : new int[]{100, 500, 1000, 2000}) {
+            sb.append("<option value=\"").append(v).append('"').append(v == limit ? " selected" : "").append('>').append(v).append("</option>");
+        }
+        return sb.append("</select>").toString();
+    }
+
+    public static String auditRow(String createdAtIso, String actorUsername, String actionKey, String details) {
+        return """
+            <tr>
+              <td data-sort="%s">%s</td>
+              <td>%s</td>
+              <td><span class="tag mono">%s</span></td>
+              <td class="wrap">%s</td>
+            </tr>
+            """.formatted(esc(createdAtIso), time(createdAtIso, false), esc(actorUsername == null ? "–" : actorUsername), esc(actionKey), esc(details));
     }
 }

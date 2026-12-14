@@ -2,17 +2,24 @@ package org.backendbridge.repo;
 
 import org.backendbridge.Db;
 import org.backendbridge.Json;
+import org.backendbridge.LiveBus;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 
 /**
  * Server command queue.
  *
  * <p>Model:</p>
+ * - Game server may keep {@code GET /api/server/events} open and gets a "commands" hint instantly
+ *   (polling stays supported as fallback)
  * - Game server polls {@code GET /api/server/commands/poll?serverKey=...&sinceId=...}
  * - Backend returns commands where acknowledged_at is NULL and id > sinceId
  * - Game server acknowledges via {@code POST /api/server/commands/ack}
@@ -55,10 +62,7 @@ public final class CommandsRepository {
                         "WHERE server_key=? AND acknowledged_at IS NULL AND id > ? " +
                         "ORDER BY id ASC LIMIT " + lim;
 
-        StringBuilder out = new StringBuilder(16_000);
-        out.append("{\"serverTime\":").append(Json.js(Instant.now().toString())).append(",\"commands\":[");
-
-        boolean first = true;
+        List<Map<String, Object>> commands = new ArrayList<>();
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, sk);
@@ -66,26 +70,22 @@ public final class CommandsRepository {
 
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    if (!first) out.append(',');
-                    first = false;
-
-                    long id = rs.getLong("id");
                     String cmdType = rs.getString("cmd_type");
                     String payload = rs.getString("payload_json");
-                    String createdAt = rs.getTimestamp("created_at").toInstant().toString();
-
-                    out.append("{")
-                            .append("\"id\":").append(id).append(',')
-                            .append("\"cmdType\":").append(Json.js(cmdType == null ? "" : cmdType.toUpperCase(Locale.ROOT))).append(',')
-                            .append("\"createdAt\":").append(Json.js(createdAt)).append(',')
-                            .append("\"payloadJson\":").append(Json.js(payload == null || payload.isBlank() ? "" : payload))
-                            .append("}");
+                    Map<String, Object> cmd = new LinkedHashMap<>();
+                    cmd.put("id", rs.getLong("id"));
+                    cmd.put("cmdType", cmdType == null ? "" : cmdType.toUpperCase(Locale.ROOT));
+                    cmd.put("createdAt", rs.getTimestamp("created_at").toInstant().toString());
+                    cmd.put("payloadJson", payload == null || payload.isBlank() ? "" : payload);
+                    commands.add(cmd);
                 }
             }
         }
 
-        out.append("]}");
-        return out.toString();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("serverTime", Instant.now().toString());
+        out.put("commands", commands);
+        return Json.write(out);
     }
 
     /**
@@ -127,9 +127,12 @@ public final class CommandsRepository {
             ps.setString(3, payloadJsonOrNull);
 
             ps.executeUpdate();
+            long id;
             try (ResultSet keys = ps.getGeneratedKeys()) {
-                return keys.next() ? keys.getLong(1) : -1L;
+                id = keys.next() ? keys.getLong(1) : -1L;
             }
+            LiveBus.publishToServer(sk, "commands");
+            return id;
         }
     }
 }

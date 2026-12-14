@@ -7,6 +7,10 @@ import org.backendbridge.LiveBus;
 
 import java.sql.*;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Ban persistence and server-to-backend ban reporting.
@@ -32,14 +36,10 @@ public final class BansRepository {
         try {
             since = Instant.parse(sinceIso);
         } catch (Exception e) {
-            since = Instant.parse("1970-01-01T00:00:00Z");
+            since = Instant.EPOCH;
         }
 
-        StringBuilder out = new StringBuilder(32_000);
-        out.append("{\"serverTime\":").append(Json.js(Instant.now().toString())).append(",\"changes\":[");
-
-        boolean first = true;
-
+        List<Map<String, Object>> changes = new ArrayList<>();
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement(
                      "SELECT ban_id, xuid, reason, created_at, expires_at, revoked_at, updated_at " +
@@ -52,34 +52,28 @@ public final class BansRepository {
 
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    if (!first) out.append(',');
-                    first = false;
-
-                    long banId = rs.getLong("ban_id");
-                    String xuid = rs.getString("xuid");
-                    String reason = rs.getString("reason");
-
-                    Instant createdAt = rs.getTimestamp("created_at").toInstant();
-                    Timestamp expTs = rs.getTimestamp("expires_at");
-                    Timestamp revTs = rs.getTimestamp("revoked_at");
-                    Instant updatedAt = rs.getTimestamp("updated_at").toInstant();
-
-                    out.append("{")
-                            .append("\"type\":\"BAN_UPSERT\",")
-                            .append("\"banId\":").append(banId).append(',')
-                            .append("\"xuid\":").append(Json.js(xuid)).append(',')
-                            .append("\"reason\":").append(Json.js(reason)).append(',')
-                            .append("\"createdAt\":").append(Json.js(createdAt.toString())).append(',')
-                            .append("\"expiresAt\":").append(expTs == null ? "null" : Json.js(expTs.toInstant().toString())).append(',')
-                            .append("\"revokedAt\":").append(revTs == null ? "null" : Json.js(revTs.toInstant().toString())).append(',')
-                            .append("\"updatedAt\":").append(Json.js(updatedAt.toString()))
-                            .append("}");
+                    Map<String, Object> ch = new LinkedHashMap<>();
+                    ch.put("type", "BAN_UPSERT");
+                    ch.put("banId", rs.getLong("ban_id"));
+                    ch.put("xuid", rs.getString("xuid"));
+                    ch.put("reason", rs.getString("reason"));
+                    ch.put("createdAt", iso(rs.getTimestamp("created_at")));
+                    ch.put("expiresAt", iso(rs.getTimestamp("expires_at")));
+                    ch.put("revokedAt", iso(rs.getTimestamp("revoked_at")));
+                    ch.put("updatedAt", iso(rs.getTimestamp("updated_at")));
+                    changes.add(ch);
                 }
             }
         }
 
-        out.append("]}");
-        return out.toString();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("serverTime", Instant.now().toString());
+        out.put("changes", changes);
+        return Json.write(out);
+    }
+
+    private static String iso(Timestamp ts) {
+        return ts == null ? null : ts.toInstant().toString();
     }
 
     /**
@@ -158,9 +152,10 @@ public final class BansRepository {
         }
 
         LiveBus.publishInvalidate("bans", "players");
+        LiveBus.publishToAllServers("bans");
     }
 
-    private static void insertTarget(Connection c, long banId, String type, String value) throws Exception {
+    static void insertTarget(Connection c, long banId, String type, String value) throws Exception {
         try (PreparedStatement ps = c.prepareStatement(
                 "INSERT IGNORE INTO ban_targets(ban_id, target_type, target_value) VALUES(?,?,?)"
         )) {
@@ -171,7 +166,7 @@ public final class BansRepository {
         }
     }
 
-    private static void insertEvent(Connection c, long banId, String eventType, String actorType, String actorUsername, String actorServerKey, String details) throws Exception {
+    static void insertEvent(Connection c, long banId, String eventType, String actorType, String actorUsername, String actorServerKey, String details) throws Exception {
         try (PreparedStatement ps = c.prepareStatement(
                 "INSERT INTO ban_events(ban_id, event_type, actor_type, actor_username, actor_server_key, details) VALUES(?,?,?,?,?,?)"
         )) {

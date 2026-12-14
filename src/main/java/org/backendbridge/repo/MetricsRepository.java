@@ -162,6 +162,15 @@ public final class MetricsRepository {
         return out;
     }
 
+    /** Löscht alte Messpunkte, sonst wächst server_metrics unbegrenzt. Gibt die Anzahl gelöschter Zeilen zurück. */
+    public int pruneOlderThan(java.time.Duration age) throws Exception {
+        try (Connection c = db.getConnection();
+             PreparedStatement ps = c.prepareStatement("DELETE FROM server_metrics WHERE created_at < ? LIMIT 50000")) {
+            ps.setTimestamp(1, java.sql.Timestamp.from(java.time.Instant.now().minus(age)));
+            return ps.executeUpdate();
+        }
+    }
+
     private static Integer intOrNull(JsonNode n, String field) {
         JsonNode v = n == null ? null : n.get(field);
         if (v == null || v.isNull()) return null;

@@ -1,11 +1,13 @@
 package org.backendbridge.repo;
 
 import org.backendbridge.Db;
-import org.backendbridge.JsonUtil;
+import org.backendbridge.Json;
 import org.backendbridge.LiveBus;
-import org.backendbridge.adminui.AdminPages;
+import org.backendbridge.adminui.AdminPagesAuth;
+import org.backendbridge.adminui.AdminPagesGame;
 import org.backendbridge.adminui.AdminUiUtil;
 import org.backendbridge.adminui.Lang;
+import org.backendbridge.adminui.PageCtx;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -34,70 +36,66 @@ public final class AdminRepository {
         this.metricsRepo = metricsRepo;
     }
 
-    public String renderLoginHtml(Lang lang, String err) {
-        return AdminPages.login(serverName, lang, err);
+    public String serverName() {
+        return serverName;
     }
 
-    public String renderUsersHtml(Lang lang, String ok, String err) throws Exception {
-        return AdminPages.users(
-                serverName,
-                lang,
-                AdminPages.messageBox(lang, ok, err),
-                usersRepo.roleOptionsHtml(),
-                usersRepo.userOptionsHtmlNonRoot(),
-                usersRepo.listUsersHtmlRows()
+    public String renderLoginHtml(Lang lang, String err) {
+        return AdminPagesAuth.login(serverName, lang, err);
+    }
+
+    public String renderUsersHtml(PageCtx ctx) throws Exception {
+        return AdminPagesAuth.users(ctx, usersRepo.listUsers(), usersRepo.listRoles(), usersRepo.usernamesNonRoot());
+    }
+
+    public String renderAccountHtml(PageCtx ctx, String err) throws Exception {
+        return AdminPagesAuth.account(ctx, usersRepo.roleNameOf(ctx.username()), err);
+    }
+
+    public String renderRolesHtml(PageCtx ctx) throws Exception {
+        return AdminPagesAuth.roles(ctx, loadRoles(), loadPermissions(), loadRolePermissionsByRoleId());
+    }
+
+    private static final String PLAYER_SQL =
+            "SELECT p.xuid, p.last_name, p.last_seen_at, " +
+                    "CASE WHEN p.online = 1 AND p.online_updated_at IS NOT NULL " +
+                    "AND p.online_updated_at >= (CURRENT_TIMESTAMP(3) - INTERVAL " + ONLINE_STALE_SECONDS + " SECOND) THEN 1 ELSE 0 END AS online_effective, " +
+                    "p.online_updated_at, p.online_server_key, " +
+                    "COALESCE(ps.playtime_seconds,0) AS playtime_seconds, " +
+                    "COALESCE(ps.kills,0) AS kills, " +
+                    "COALESCE(ps.deaths,0) AS deaths, " +
+                    "ps.updated_at AS stats_updated_at " +
+                    "FROM players p " +
+                    "LEFT JOIN player_stats ps ON ps.xuid=p.xuid ";
+
+    private static final String ACTIVE_BAN = "b.revoked_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > CURRENT_TIMESTAMP(3))";
+
+    private record PlayerCounts(long online, long total, long withStats, long activeBans, long totalBans, long revokedBans) {}
+
+    private PlayerCounts counts() throws Exception {
+        return new PlayerCounts(
+                count("SELECT COUNT(*) FROM players p WHERE p.online = 1 AND p.online_updated_at >= (CURRENT_TIMESTAMP(3) - INTERVAL " + ONLINE_STALE_SECONDS + " SECOND)"),
+                count("SELECT COUNT(*) FROM players"),
+                count("SELECT COUNT(*) FROM players p JOIN player_stats s ON s.xuid = p.xuid"),
+                count("SELECT COUNT(*) FROM bans b WHERE " + ACTIVE_BAN),
+                count("SELECT COUNT(*) FROM bans"),
+                count("SELECT COUNT(*) FROM bans b WHERE b.revoked_at IS NOT NULL")
         );
     }
 
-    public String renderAccountHtml(Lang lang, String ok, String err, String username) {
-        return AdminPages.account(serverName, lang, AdminPages.messageBox(lang, ok, err), username);
-    }
-
-    public String renderRolesHtml(Lang lang, String ok, String err) throws Exception {
-        String msg = AdminPages.messageBox(lang, ok, err);
-        List<WebRole> roles = loadRoles();
-        List<WebPerm> perms = loadPermissions();
-        Map<Long, Map<String, Boolean>> rolePerms = loadRolePermissionsByRoleId();
-        return AdminPages.rolesWithPermissions(serverName, lang, msg, roles, perms, rolePerms);
-    }
-
-    public String renderPlayersHtml(Lang lang) throws Exception {
-        long totalPlayers = count("SELECT COUNT(*) FROM players");
-        long playersWithStats = count("SELECT COUNT(*) FROM players p JOIN player_stats s ON s.xuid = p.xuid");
-        long totalBans = count("SELECT COUNT(*) FROM bans");
-        long activeBans = count("SELECT COUNT(*) FROM bans b WHERE b.revoked_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > CURRENT_TIMESTAMP(3))");
-
-        String sql =
-                "SELECT p.xuid, p.last_name, p.last_seen_at, " +
-                        "CASE WHEN p.online = 1 AND p.online_updated_at IS NOT NULL " +
-                        "AND p.online_updated_at >= (CURRENT_TIMESTAMP(3) - INTERVAL " + ONLINE_STALE_SECONDS + " SECOND) THEN 1 ELSE 0 END AS online_effective, " +
-                        "p.online_updated_at, p.online_server_key, " +
-                        "COALESCE(srv.server_key, '') AS online_server_name, " +
-                        "COALESCE(ps.playtime_seconds,0) AS playtime_seconds, " +
-                        "COALESCE(ps.kills,0) AS kills, " +
-                        "COALESCE(ps.deaths,0) AS deaths, " +
-                        "ps.updated_at AS stats_updated_at " +
-                        "FROM players p " +
-                        "LEFT JOIN player_stats ps ON ps.xuid=p.xuid " +
-                        "LEFT JOIN servers srv ON srv.server_key=p.online_server_key " +
-                        "ORDER BY online_effective DESC, p.last_seen_at DESC " +
-                        "LIMIT 500";
-
+    private String playerRowsHtml(Lang lang) throws Exception {
         StringBuilder rows = new StringBuilder(120_000);
         try (Connection c = db.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql);
+             PreparedStatement ps = c.prepareStatement(PLAYER_SQL + "ORDER BY online_effective DESC, p.last_seen_at DESC LIMIT 500");
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                String xuid = rs.getString("xuid");
-                String name = rs.getString("last_name");
-                boolean online = rs.getInt("online_effective") == 1;
-
-                rows.append(AdminPages.playerRow(
-                        xuid,
-                        name,
-                        online,
+                rows.append(AdminPagesGame.playerRow(
+                        lang,
+                        rs.getString("xuid"),
+                        rs.getString("last_name"),
+                        rs.getInt("online_effective") == 1,
                         AdminUiUtil.toIso(rs.getTimestamp("online_updated_at")),
-                        rs.getString("online_server_name"),
+                        rs.getString("online_server_key"),
                         rs.getLong("playtime_seconds"),
                         rs.getLong("kills"),
                         rs.getLong("deaths"),
@@ -106,106 +104,81 @@ public final class AdminRepository {
                 ));
             }
         }
-
-        return AdminPages.players(
-                serverName,
-                lang,
-                totalPlayers,
-                playersWithStats,
-                activeBans,
-                totalBans,
-                loadServerOptionsHtml(),
-                rows.toString()
-        );
+        return rows.toString();
     }
 
-    public String renderPlayerDetailHtml(Lang lang, String xuid) throws Exception {
-        Player p = loadPlayer(xuid);
-        if (p == null) return AdminPages.playerNotFound(serverName, lang);
-
-        BanState ban = loadActiveBan(xuid);
-        boolean active = ban != null;
-        List<BanEvent> events = active ? loadBanEvents(ban.banId) : List.of();
-
-        return AdminPages.playerDetail(
-                serverName,
-                lang,
-                p.xuid,
-                p.name,
-                p.online,
-                p.onlineUpdatedIso,
-                p.onlineServerKey,
-                p.onlineServerName,
-                p.lastSeenIso,
-                p.playtimeSeconds,
-                p.kills,
-                p.deaths,
-                active,
-                active ? ban.banId : -1,
-                active ? ban.reason : "",
-                active ? ban.createdAtIso : "",
-                active ? ban.expiresAtIso : null,
-                active ? ban.updatedAtIso : "",
-                events
-        );
+    public String renderPlayersHtml(PageCtx ctx) throws Exception {
+        PlayerCounts n = counts();
+        return AdminPagesGame.players(ctx, n.online, n.total, n.withStats, n.activeBans, n.totalBans,
+                loadServerKeys(), playerRowsHtml(ctx.lang()));
     }
 
-    public String renderBansHtml(Lang lang) throws Exception {
-        long totalPlayers = count("SELECT COUNT(*) FROM players");
-        long totalBans = count("SELECT COUNT(*) FROM bans");
-        long activeBans = count("SELECT COUNT(*) FROM bans b WHERE b.revoked_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > CURRENT_TIMESTAMP(3))");
-        long revokedBans = count("SELECT COUNT(*) FROM bans b WHERE b.revoked_at IS NOT NULL");
+    public String renderPlayerDetailHtml(PageCtx ctx, String xuid) throws Exception {
+        AdminPagesGame.PlayerView p = loadPlayer(xuid);
+        if (p == null) return AdminPagesGame.playerNotFound(ctx);
 
-        String sql = "SELECT ban_id, xuid, reason, created_at, expires_at, revoked_at, updated_at FROM bans ORDER BY updated_at DESC LIMIT 500";
+        AdminPagesGame.BanView ban = loadActiveBan(xuid);
+        List<BanEvent> events = ban != null ? loadBanEvents(ban.banId()) : List.of();
+        return AdminPagesGame.playerDetail(ctx, p, ban, events);
+    }
+
+    private String banRowsHtml(Lang lang) throws Exception {
+        String sql = "SELECT b.ban_id, b.xuid, p.last_name, b.reason, b.created_at, b.expires_at, b.revoked_at " +
+                "FROM bans b LEFT JOIN players p ON p.xuid=b.xuid ORDER BY b.updated_at DESC LIMIT 500";
         StringBuilder rows = new StringBuilder(150_000);
         Instant now = Instant.now();
 
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
-
             while (rs.next()) {
-                long banId = rs.getLong("ban_id");
-                String bxuid = rs.getString("xuid");
-                String reason = rs.getString("reason");
-
-                Timestamp createdTs = rs.getTimestamp("created_at");
                 Timestamp expiresTs = rs.getTimestamp("expires_at");
                 Timestamp revokedTs = rs.getTimestamp("revoked_at");
-                Timestamp updatedTs = rs.getTimestamp("updated_at");
-
-                String createdAt = AdminUiUtil.toIso(createdTs);
-                String expiresAt = AdminUiUtil.toIsoNullable(expiresTs);
-                String revokedAt = AdminUiUtil.toIsoNullable(revokedTs);
-                String updatedAt = AdminUiUtil.toIso(updatedTs);
-
-                boolean isActive = revokedTs == null && (expiresTs == null || expiresTs.toInstant().isAfter(now));
-                rows.append(AdminPages.banRow(banId, bxuid, reason, createdAt, expiresAt, revokedAt, updatedAt, isActive));
+                String state = revokedTs != null ? "revoked"
+                        : (expiresTs != null && !expiresTs.toInstant().isAfter(now)) ? "expired"
+                        : "active";
+                rows.append(AdminPagesGame.banRow(
+                        lang,
+                        rs.getLong("ban_id"),
+                        rs.getString("xuid"),
+                        rs.getString("last_name"),
+                        rs.getString("reason"),
+                        AdminUiUtil.toIso(rs.getTimestamp("created_at")),
+                        AdminUiUtil.toIsoNullable(expiresTs),
+                        AdminUiUtil.toIsoNullable(revokedTs),
+                        state
+                ));
             }
         }
-
-        return AdminPages.bans(serverName, lang, totalPlayers, activeBans, revokedBans, totalBans, rows.toString());
+        return rows.toString();
     }
 
-    public String renderServerStatsHtml(Lang lang, String serverKey) throws Exception {
-        String sk = (serverKey == null || serverKey.isBlank()) ? firstServerKey() : serverKey;
+    public String renderBansHtml(PageCtx ctx) throws Exception {
+        PlayerCounts n = counts();
+        return AdminPagesGame.bans(ctx, n.total, n.activeBans, n.revokedBans, n.totalBans, banRowsHtml(ctx.lang()));
+    }
+
+    public String renderServerStatsHtml(PageCtx ctx, String serverKey) throws Exception {
+        List<String> keys = loadServerKeys();
+        String sk = (serverKey != null && keys.contains(serverKey)) ? serverKey : (keys.isEmpty() ? null : keys.get(0));
         MetricsRepository.Metrics latest = (sk == null) ? null : metricsRepo.loadLatest(sk);
-        return AdminPages.serverStats(serverName, lang, sk, latest);
+        return AdminPagesGame.serverStats(ctx, sk, keys, latest);
     }
 
-    public String renderAuditHtml(Lang lang, String ok, String err, String actor, String action, String q, Integer limit) throws Exception {
-        String msg = AdminPages.messageBox(lang, ok, err);
-        int lim = (limit == null) ? 500 : Math.max(50, Math.min(limit, 2000));
+    public static int clampAuditLimit(Integer limit) {
+        return (limit == null) ? 500 : Math.max(50, Math.min(limit, 2000));
+    }
 
-        List<AuditEntry> entries = loadAuditEntries(actor, action, q, lim);
-
+    private String auditRowsHtml(List<AuditEntry> entries) {
         StringBuilder rows = new StringBuilder(120_000);
-        for (AuditEntry e : entries) {
-            rows.append(AdminPages.auditRow(e.createdAtIso, e.actorUsername, e.actionKey, e.details, e.id));
-        }
+        for (AuditEntry e : entries) rows.append(AdminPagesAuth.auditRow(e.createdAtIso, e.actorUsername, e.actionKey, e.details));
+        return rows.toString();
+    }
 
-        String filtersHtml = AdminPages.auditFilterForm(lang, actor, action, q, String.valueOf(lim));
-        return AdminPages.audit(serverName, lang, msg, filtersHtml, rows.toString(), entries.size());
+    public String renderAuditHtml(PageCtx ctx, String actor, String action, String q, Integer limit) throws Exception {
+        int lim = clampAuditLimit(limit);
+        List<AuditEntry> entries = loadAuditEntries(actor, action, q, lim);
+        return AdminPagesAuth.audit(ctx, actor, action, q, lim, auditRowsHtml(entries), entries.size());
     }
 
     private List<AuditEntry> loadAuditEntries(String actor, String action, String q, int limit) throws Exception {
@@ -272,7 +245,7 @@ public final class AdminRepository {
 
     public void resetPassword(String actorUsername, String username, String rawPassword) throws Exception {
         try {
-            usersRepo.resetPasswordRaw(username, rawPassword);
+            usersRepo.resetPasswordByAdmin(username, rawPassword);
             audit(actorUsername, "users.password.reset", "username=" + safe(username));
             LiveBus.publishInvalidate("users", "audit");
         } catch (Exception e) {
@@ -343,50 +316,95 @@ public final class AdminRepository {
 
     public void banPlayerByXuid(String actorUsername, String xuid, String reason, Integer durationHours) throws Exception {
         if (xuid == null || xuid.isBlank()) throw new IllegalArgumentException("xuid missing");
-        if (reason == null || reason.isBlank()) reason = "No reason";
+        String x = xuid.trim();
+        String r = (reason == null || reason.isBlank()) ? "No reason" : reason.trim();
+        if (r.length() > 255) r = r.substring(0, 255);
+
+        Timestamp expiresAt = null;
+        if (durationHours != null && durationHours > 0) {
+            expiresAt = Timestamp.from(Instant.now().plusSeconds(durationHours * 3600L));
+        }
 
         try (Connection c = db.getConnection()) {
-            if (!playerExists(c, xuid)) upsertPlayerStub(c, xuid);
-            if (hasActiveBan(c, xuid)) {
-                audit(actorUsername, "players.ban.skipped", "xuid=" + safe(xuid) + ", reason=already_active");
-                return;
-            }
+            c.setAutoCommit(false);
+            try {
+                if (!playerExists(c, x)) upsertPlayerStub(c, x);
+                if (hasActiveBan(c, x)) {
+                    c.rollback();
+                    audit(actorUsername, "players.ban.skipped", "xuid=" + safe(x) + ", reason=already_active");
+                    throw new IllegalArgumentException("player already has an active ban");
+                }
 
-            Timestamp expiresAt = null;
-            if (durationHours != null && durationHours > 0) {
-                expiresAt = Timestamp.from(Instant.now().plusSeconds(durationHours * 3600L));
-            }
-
-            try (PreparedStatement ps = c.prepareStatement(
-                    "INSERT INTO bans(xuid, reason, created_at, expires_at, revoked_at, updated_at, actor_type, actor_username, actor_server_key) " +
-                            "VALUES(?, ?, CURRENT_TIMESTAMP(3), ?, NULL, CURRENT_TIMESTAMP(3), 'WEB', ?, NULL)"
-            )) {
-                ps.setString(1, xuid);
-                ps.setString(2, reason);
-                ps.setTimestamp(3, expiresAt);
-                ps.setString(4, actorUsername);
-                ps.executeUpdate();
+                long banId;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "INSERT INTO bans(xuid, reason, created_at, expires_at, revoked_at, updated_at, actor_type, actor_username, actor_server_key) " +
+                                "VALUES(?, ?, CURRENT_TIMESTAMP(3), ?, NULL, CURRENT_TIMESTAMP(3), 'WEB', ?, NULL)",
+                        java.sql.Statement.RETURN_GENERATED_KEYS
+                )) {
+                    ps.setString(1, x);
+                    ps.setString(2, r);
+                    ps.setTimestamp(3, expiresAt);
+                    ps.setString(4, actorUsername);
+                    ps.executeUpdate();
+                    try (ResultSet keys = ps.getGeneratedKeys()) {
+                        if (!keys.next()) throw new IllegalStateException("ban_id missing");
+                        banId = keys.getLong(1);
+                    }
+                }
+                BansRepository.insertTarget(c, banId, "XUID", x);
+                BansRepository.insertEvent(c, banId, "CREATED", "WEB", actorUsername, null,
+                        durationHours == null ? "permanent" : durationHours + "h");
+                c.commit();
+            } catch (Exception e) {
+                c.rollback();
+                throw e;
+            } finally {
+                c.setAutoCommit(true);
             }
         }
 
-        audit(actorUsername, "players.ban", "xuid=" + safe(xuid) + ", hours=" + durationHours + ", reason=" + safe(reason));
+        audit(actorUsername, "players.ban", "xuid=" + safe(x) + ", hours=" + durationHours + ", reason=" + safe(r));
         LiveBus.publishInvalidate("bans", "players", "audit");
+        LiveBus.publishToAllServers("bans");
     }
 
     public void unbanPlayerByXuid(String actorUsername, String xuid) throws Exception {
         if (xuid == null || xuid.isBlank()) throw new IllegalArgumentException("xuid missing");
+        String x = xuid.trim();
 
-        try (Connection c = db.getConnection();
-             PreparedStatement ps = c.prepareStatement(
-                     "UPDATE bans SET revoked_at=CURRENT_TIMESTAMP(3), updated_at=CURRENT_TIMESTAMP(3) " +
-                             "WHERE xuid=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP(3))"
-             )) {
-            ps.setString(1, xuid);
-            ps.executeUpdate();
+        int revoked = 0;
+        try (Connection c = db.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                List<Long> ids = new java.util.ArrayList<>();
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT b.ban_id FROM bans b WHERE b.xuid=? AND " + ACTIVE_BAN + " FOR UPDATE")) {
+                    ps.setString(1, x);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) ids.add(rs.getLong(1));
+                    }
+                }
+                for (long banId : ids) {
+                    try (PreparedStatement ps = c.prepareStatement(
+                            "UPDATE bans SET revoked_at=CURRENT_TIMESTAMP(3), updated_at=CURRENT_TIMESTAMP(3) WHERE ban_id=?")) {
+                        ps.setLong(1, banId);
+                        revoked += ps.executeUpdate();
+                    }
+                    BansRepository.insertEvent(c, banId, "REVOKED", "WEB", actorUsername, null, null);
+                }
+                c.commit();
+            } catch (Exception e) {
+                c.rollback();
+                throw e;
+            } finally {
+                c.setAutoCommit(true);
+            }
         }
 
-        audit(actorUsername, "players.unban", "xuid=" + safe(xuid));
+        if (revoked == 0) throw new IllegalArgumentException("no active ban");
+        audit(actorUsername, "players.unban", "xuid=" + safe(x));
         LiveBus.publishInvalidate("bans", "players", "audit");
+        LiveBus.publishToAllServers("bans");
     }
 
     public void kickPlayer(String actorUsername, String serverKey, String xuid, String reason) throws Exception {
@@ -440,132 +458,51 @@ public final class AdminRepository {
         audit(actorUsername, "players.broadcast", "target=" + safe(target) + ", message=" + safe(message));
     }
 
-    public String playersLiveJson() throws Exception {
-        long totalPlayers = count("SELECT COUNT(*) FROM players");
-        long playersWithStats = count("SELECT COUNT(*) FROM players p JOIN player_stats s ON s.xuid = p.xuid");
-        long totalBans = count("SELECT COUNT(*) FROM bans");
-        long activeBans = count("SELECT COUNT(*) FROM bans b WHERE b.revoked_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > CURRENT_TIMESTAMP(3))");
-
-        String sql =
-                "SELECT p.xuid, p.last_name, p.last_seen_at, " +
-                        "CASE WHEN p.online = 1 AND p.online_updated_at IS NOT NULL " +
-                        "AND p.online_updated_at >= (CURRENT_TIMESTAMP(3) - INTERVAL " + ONLINE_STALE_SECONDS + " SECOND) THEN 1 ELSE 0 END AS online_effective, " +
-                        "p.online_updated_at, p.online_server_key, " +
-                        "COALESCE(srv.server_key, '') AS online_server_name, " +
-                        "COALESCE(ps.playtime_seconds,0) AS playtime_seconds, " +
-                        "COALESCE(ps.kills,0) AS kills, " +
-                        "COALESCE(ps.deaths,0) AS deaths, " +
-                        "ps.updated_at AS stats_updated_at " +
-                        "FROM players p " +
-                        "LEFT JOIN player_stats ps ON ps.xuid=p.xuid " +
-                        "LEFT JOIN servers srv ON srv.server_key=p.online_server_key " +
-                        "ORDER BY online_effective DESC, p.last_seen_at DESC " +
-                        "LIMIT 500";
-
-        StringBuilder rows = new StringBuilder(120_000);
-        try (Connection c = db.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                String xuid = rs.getString("xuid");
-                String name = rs.getString("last_name");
-                boolean online = rs.getInt("online_effective") == 1;
-
-                rows.append(AdminPages.playerRow(
-                        xuid,
-                        name,
-                        online,
-                        AdminUiUtil.toIso(rs.getTimestamp("online_updated_at")),
-                        rs.getString("online_server_name"),
-                        rs.getLong("playtime_seconds"),
-                        rs.getLong("kills"),
-                        rs.getLong("deaths"),
-                        AdminUiUtil.toIso(rs.getTimestamp("last_seen_at")),
-                        AdminUiUtil.toIso(rs.getTimestamp("stats_updated_at"))
-                ));
-            }
-        }
-
+    public String playersLiveJson(Lang lang) throws Exception {
+        PlayerCounts n = counts();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("totalPlayers", totalPlayers);
-        out.put("playersWithStats", playersWithStats);
-        out.put("activeBans", activeBans);
-        out.put("totalBans", totalBans);
-        out.put("rowsHtml", rows.toString());
-        return JsonUtil.OM.writeValueAsString(out);
+        out.put("online", n.online);
+        out.put("totalPlayers", n.total);
+        out.put("playersWithStats", n.withStats);
+        out.put("activeBans", n.activeBans);
+        out.put("totalBans", n.totalBans);
+        out.put("rowsHtml", playerRowsHtml(lang));
+        return Json.write(out);
     }
 
-    public String bansLiveJson() throws Exception {
-        long totalPlayers = count("SELECT COUNT(*) FROM players");
-        long totalBans = count("SELECT COUNT(*) FROM bans");
-        long activeBans = count("SELECT COUNT(*) FROM bans b WHERE b.revoked_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > CURRENT_TIMESTAMP(3))");
-        long revokedBans = count("SELECT COUNT(*) FROM bans b WHERE b.revoked_at IS NOT NULL");
-
-        String sql = "SELECT ban_id, xuid, reason, created_at, expires_at, revoked_at, updated_at FROM bans ORDER BY updated_at DESC LIMIT 500";
-        StringBuilder rows = new StringBuilder(150_000);
-        Instant now = Instant.now();
-
-        try (Connection c = db.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-
-            while (rs.next()) {
-                long banId = rs.getLong("ban_id");
-                String bxuid = rs.getString("xuid");
-                String reason = rs.getString("reason");
-
-                Timestamp createdTs = rs.getTimestamp("created_at");
-                Timestamp expiresTs = rs.getTimestamp("expires_at");
-                Timestamp revokedTs = rs.getTimestamp("revoked_at");
-                Timestamp updatedTs = rs.getTimestamp("updated_at");
-
-                String createdAt = AdminUiUtil.toIso(createdTs);
-                String expiresAt = AdminUiUtil.toIsoNullable(expiresTs);
-                String revokedAt = AdminUiUtil.toIsoNullable(revokedTs);
-                String updatedAt = AdminUiUtil.toIso(updatedTs);
-
-                boolean isActive = revokedTs == null && (expiresTs == null || expiresTs.toInstant().isAfter(now));
-                rows.append(AdminPages.banRow(banId, bxuid, reason, createdAt, expiresAt, revokedAt, updatedAt, isActive));
-            }
-        }
-
+    public String bansLiveJson(Lang lang) throws Exception {
+        PlayerCounts n = counts();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("totalPlayers", totalPlayers);
-        out.put("activeBans", activeBans);
-        out.put("revokedBans", revokedBans);
-        out.put("totalBans", totalBans);
-        out.put("rowsHtml", rows.toString());
-        return JsonUtil.OM.writeValueAsString(out);
+        out.put("totalPlayers", n.total);
+        out.put("activeBans", n.activeBans);
+        out.put("revokedBans", n.revokedBans);
+        out.put("totalBans", n.totalBans);
+        out.put("rowsHtml", banRowsHtml(lang));
+        return Json.write(out);
     }
 
     public String statsHistoryJson(String serverKey, int limit) throws Exception {
-        String sk = (serverKey == null || serverKey.isBlank()) ? firstServerKey() : serverKey;
+        List<String> keys = loadServerKeys();
+        String sk = (serverKey != null && keys.contains(serverKey)) ? serverKey : (keys.isEmpty() ? null : keys.get(0));
         int lim = Math.max(10, Math.min(limit, 2000));
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("serverKey", sk);
         out.put("latest", (sk == null) ? null : metricsRepo.loadLatest(sk));
         out.put("points", (sk == null) ? List.of() : metricsRepo.loadHistory(sk, lim));
-        return JsonUtil.OM.writeValueAsString(out);
+        return Json.write(out);
     }
 
     public String auditLiveJson(String actor, String action, String q, Integer limit) throws Exception {
-        int lim = (limit == null) ? 500 : Math.max(50, Math.min(limit, 2000));
-        List<AuditEntry> entries = loadAuditEntries(actor, action, q, lim);
-
-        StringBuilder rows = new StringBuilder(120_000);
-        for (AuditEntry e : entries) {
-            rows.append(AdminPages.auditRow(e.createdAtIso, e.actorUsername, e.actionKey, e.details, e.id));
-        }
-
+        List<AuditEntry> entries = loadAuditEntries(actor, action, q, clampAuditLimit(limit));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("resultCount", entries.size());
-        out.put("rowsHtml", rows.toString());
-        return JsonUtil.OM.writeValueAsString(out);
+        out.put("rowsHtml", auditRowsHtml(entries));
+        return Json.write(out);
     }
 
     private void queueServerCommand(String serverKey, String cmdType, Map<String, Object> payload) throws Exception {
-        String json = JsonUtil.OM.writeValueAsString(payload == null ? Map.of() : payload);
+        String json = Json.write(payload == null ? Map.of() : payload);
 
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement(
@@ -578,31 +515,11 @@ public final class AdminRepository {
             ps.executeUpdate();
         }
 
+        LiveBus.publishToServer(serverKey, "commands");
         LiveBus.publishInvalidate("players", "audit");
     }
 
-    private String loadServerOptionsHtml() throws Exception {
-        StringBuilder sb = new StringBuilder(4000);
-
-        try (Connection c = db.getConnection();
-             PreparedStatement ps = c.prepareStatement(
-                     "SELECT server_key FROM servers ORDER BY created_at ASC LIMIT 500"
-             );
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                String serverKey = rs.getString(1);
-                if (serverKey == null || serverKey.isBlank()) continue;
-                sb.append("<option value='")
-                        .append(AdminUiUtil.escAttr(serverKey))
-                        .append("'>")
-                        .append(AdminUiUtil.esc(serverKey))
-                        .append("</option>");
-            }
-        }
-        return sb.toString();
-    }
-
-    private List<String> loadServerKeys() throws Exception {
+    public List<String> loadServerKeys() throws Exception {
         List<String> out = new java.util.ArrayList<>();
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement(
@@ -619,7 +536,7 @@ public final class AdminRepository {
         return out;
     }
 
-    private void audit(String actorUsername, String actionKey, String details) {
+    public void audit(String actorUsername, String actionKey, String details) {
         if (actionKey == null || actionKey.isBlank()) return;
 
         try (Connection c = db.getConnection();
@@ -640,37 +557,20 @@ public final class AdminRepository {
         return s.replace("\r", " ").replace("\n", " ").trim();
     }
 
-    private Player loadPlayer(String xuid) throws Exception {
-        String sql =
-                "SELECT p.xuid, p.last_name, p.last_seen_at, " +
-                        "CASE WHEN p.online = 1 AND p.online_updated_at IS NOT NULL " +
-                        "AND p.online_updated_at >= (CURRENT_TIMESTAMP(3) - INTERVAL " + ONLINE_STALE_SECONDS + " SECOND) THEN 1 ELSE 0 END AS online_effective, " +
-                        "p.online_updated_at, p.online_server_key, " +
-                        "COALESCE(srv.server_key, '') AS online_server_name, " +
-                        "COALESCE(ps.playtime_seconds,0) AS playtime_seconds, " +
-                        "COALESCE(ps.kills,0) AS kills, " +
-                        "COALESCE(ps.deaths,0) AS deaths " +
-                        "FROM players p " +
-                        "LEFT JOIN player_stats ps ON ps.xuid=p.xuid " +
-                        "LEFT JOIN servers srv ON srv.server_key=p.online_server_key " +
-                        "WHERE p.xuid=? LIMIT 1";
-
+    private AdminPagesGame.PlayerView loadPlayer(String xuid) throws Exception {
         try (Connection c = db.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql)) {
+             PreparedStatement ps = c.prepareStatement(PLAYER_SQL + "WHERE p.xuid=? LIMIT 1")) {
             ps.setString(1, xuid);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
-
                 String name = rs.getString("last_name");
                 if (name == null || name.isBlank()) name = "Unknown";
-
-                return new Player(
+                return new AdminPagesGame.PlayerView(
                         rs.getString("xuid"),
                         name,
                         rs.getInt("online_effective") == 1,
                         AdminUiUtil.toIso(rs.getTimestamp("online_updated_at")),
                         rs.getString("online_server_key"),
-                        rs.getString("online_server_name"),
                         AdminUiUtil.toIso(rs.getTimestamp("last_seen_at")),
                         rs.getLong("playtime_seconds"),
                         rs.getLong("kills"),
@@ -680,24 +580,24 @@ public final class AdminRepository {
         }
     }
 
-    private BanState loadActiveBan(String xuid) throws Exception {
+    private AdminPagesGame.BanView loadActiveBan(String xuid) throws Exception {
         String sql =
-                "SELECT ban_id, reason, created_at, expires_at, updated_at " +
-                        "FROM bans WHERE xuid=? " +
-                        "AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP(3)) " +
-                        "ORDER BY updated_at DESC LIMIT 1";
+                "SELECT b.ban_id, b.reason, b.created_at, b.expires_at, b.updated_at, b.actor_username, b.actor_server_key " +
+                        "FROM bans b WHERE b.xuid=? AND " + ACTIVE_BAN + " ORDER BY b.updated_at DESC LIMIT 1";
 
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, xuid);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
-                return new BanState(
+                String actor = rs.getString("actor_username") != null ? rs.getString("actor_username") : rs.getString("actor_server_key");
+                return new AdminPagesGame.BanView(
                         rs.getLong("ban_id"),
                         rs.getString("reason") == null ? "" : rs.getString("reason"),
                         AdminUiUtil.toIso(rs.getTimestamp("created_at")),
                         AdminUiUtil.toIsoNullable(rs.getTimestamp("expires_at")),
-                        AdminUiUtil.toIso(rs.getTimestamp("updated_at"))
+                        AdminUiUtil.toIso(rs.getTimestamp("updated_at")),
+                        actor == null ? "–" : actor
                 );
             }
         }
@@ -725,14 +625,6 @@ public final class AdminRepository {
                 }
                 return out;
             }
-        }
-    }
-
-    private String firstServerKey() throws Exception {
-        try (Connection c = db.getConnection();
-             PreparedStatement ps = c.prepareStatement("SELECT server_key FROM servers ORDER BY created_at ASC LIMIT 1");
-             ResultSet rs = ps.executeQuery()) {
-            return rs.next() ? rs.getString(1) : null;
         }
     }
 
@@ -824,21 +716,6 @@ public final class AdminRepository {
 
     public record WebRole(long id, String roleKey, String displayName) {}
     public record WebPerm(String permKey, String description) {}
-
-    private record Player(
-            String xuid,
-            String name,
-            boolean online,
-            String onlineUpdatedIso,
-            String onlineServerKey,
-            String onlineServerName,
-            String lastSeenIso,
-            long playtimeSeconds,
-            long kills,
-            long deaths
-    ) {}
-
-    private record BanState(long banId, String reason, String createdAtIso, String expiresAtIso, String updatedAtIso) {}
 
     public record BanEvent(
             String eventType,
