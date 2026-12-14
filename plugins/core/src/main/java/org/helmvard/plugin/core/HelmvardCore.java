@@ -45,7 +45,8 @@ import static org.helmvard.plugin.core.Text.*;
  */
 public final class HelmvardCore {
 
-    private static final Pattern COMMAND_LABEL = Pattern.compile("[a-z0-9][a-z0-9:_\\-]{0,63}");
+    /** Auch Befehle mit eigenem Schrägstrich wie WorldEdits //set (Label "/set"); höchstens 64 Zeichen wie im Panel. */
+    private static final Pattern COMMAND_LABEL = Pattern.compile("[a-z0-9][a-z0-9:_\\-]{0,63}|/[a-z0-9][a-z0-9:_\\-]{0,62}");
     private static final int TICKS = 20;
 
     private final Platform platform;
@@ -121,18 +122,18 @@ public final class HelmvardCore {
 
         // 0) Inventar: Plugins und Befehle melden, gewünschten Zustand übernehmen (Haupt-Thread)
         if (platform.supportsControls()) platform.repeat(this::syncInventory, 5 * TICKS, 5 * 60 * TICKS, false);
-        // 1) Bann-Änderungen (+ Mutes, damit sie auch nach Serverwechsel gelten)
-        platform.repeat(this::pollBans, config.bansPollSeconds() * TICKS, config.bansPollSeconds() * TICKS, true);
+        // 1) Bann-Änderungen (+ Mutes, damit sie auch nach Serverwechsel gelten); 1, 2, 5, 6 starten sofort
+        platform.repeat(this::pollBans, 1, config.bansPollSeconds() * TICKS, true);
         // 2) Präsenz
-        platform.repeat(this::pushPresence, config.presenceSeconds() * TICKS, config.presenceSeconds() * TICKS, true);
+        platform.repeat(this::pushPresence, 1, config.presenceSeconds() * TICKS, true);
         // 3) Spielzeit, im Haupt-Thread wegen Welt-Zugriff
         platform.repeat(this::tickPlaytime, 60 * TICKS, 60 * TICKS, false);
         // 4) Statistik
         platform.repeat(this::flushStats, config.statsFlushSeconds() * TICKS, config.statsFlushSeconds() * TICKS, true);
         // 5) Metriken
-        platform.repeat(this::pushMetrics, config.metricsSeconds() * TICKS, config.metricsSeconds() * TICKS, true);
+        platform.repeat(this::pushMetrics, 1, config.metricsSeconds() * TICKS, true);
         // 6) Befehle aus dem Panel
-        platform.repeat(this::pollCommands, config.commandsPollSeconds() * TICKS, config.commandsPollSeconds() * TICKS, true);
+        platform.repeat(this::pollCommands, 1, config.commandsPollSeconds() * TICKS, true);
 
         logOk("Startup", "Enabled. backend=" + ACCENT + inline(baseUrl) + OK + " serverKey=" + ACCENT + inline(config.serverKey()));
     }
@@ -364,7 +365,7 @@ public final class HelmvardCore {
         }
 
         return new ServerMetricsRequest(config.key(), ramUsedMb, ramMaxMb, cpuLoad,
-                Math.max(0, platform.onlinePlayers().size()), max >= 0 ? max : null, tps, rx, tx);
+                Math.max(0, platform.playerCount()), max >= 0 ? max : null, tps, rx, tx);
     }
 
     private BandwidthMeter createBandwidthMeter() {
@@ -381,7 +382,7 @@ public final class HelmvardCore {
 
     // ----------------------------------------------------------------- Befehle aus dem Panel
 
-    private void pollCommands() {
+    void pollCommands() {
         if (shuttingDown.get()) return;
         if (!commandsProcessing.compareAndSet(false, true)) return;
 

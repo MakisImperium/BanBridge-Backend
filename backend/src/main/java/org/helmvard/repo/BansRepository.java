@@ -109,7 +109,7 @@ public final class BansRepository {
     public void reportServerBan(String serverKey, JsonNode banNode) throws Exception {
         if (serverKey == null || serverKey.isBlank()) throw new IllegalArgumentException("serverKey missing");
 
-        String xuid = text(banNode, "xuid");
+        String xuid = org.helmvard.PlayerIds.normalize(text(banNode, "xuid"));
         if (xuid == null || xuid.isBlank()) throw new IllegalArgumentException("xuid missing");
 
         String reason = text(banNode, "reason");

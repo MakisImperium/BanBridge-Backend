@@ -8,6 +8,9 @@
 [![License](https://img.shields.io/badge/license-AGPL--3.0-e8a33d)](../../LICENSE)
 [![Helmvard](https://img.shields.io/badge/Helmvard-Backend-4f46e5?logo=github&logoColor=white)](../../README.md)
 
+> [!IMPORTANT]
+> **Upgrading from 2.0.x:** the jar is now called `Helmvard-Nukkit.jar` (before: `Helmvard.jar`). Delete the old `Helmvard.jar` from `plugins/` before you start the server, otherwise two plugins named Helmvard are loaded. Config and ban cache in `plugins/Helmvard/` stay as they are.
+
 ## ⚠️ CRITICAL: Backend Dependency
 
 **This plugin REQUIRES a separate Helmvard instance running independently!**

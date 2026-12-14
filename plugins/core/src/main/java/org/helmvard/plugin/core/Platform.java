@@ -23,6 +23,11 @@ public interface Platform {
 
     List<PlayerRef> onlinePlayers();
 
+    /** Nur die Anzahl, ohne Spielerdaten zu sammeln (läuft für Metriken außerhalb des Haupt-Threads). */
+    default int playerCount() {
+        return onlinePlayers().size();
+    }
+
     void kick(PlayerRef player, String reason);
 
     void message(PlayerRef player, String text);

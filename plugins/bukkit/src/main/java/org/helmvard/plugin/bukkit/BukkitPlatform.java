@@ -72,6 +72,8 @@ public class BukkitPlatform implements Platform {
         return out;
     }
 
+    @Override public int playerCount() { return Bukkit.getOnlinePlayers().size(); }
+
     @Override public void kick(PlayerRef p, String reason) { ((Player) p.handle()).kickPlayer(reason); }
     @Override public void message(PlayerRef p, String text) { ((Player) p.handle()).sendMessage(text); }
     @Override public void title(PlayerRef p, String title, String subtitle) { ((Player) p.handle()).sendTitle(title, subtitle, 10, 70, 20); }

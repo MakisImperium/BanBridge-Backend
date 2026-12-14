@@ -179,6 +179,21 @@ class UnitTests {
     // ---------------------------------------------------------------- Skins
 
     @Test
+    void uppercaseUuidsAreNormalised() {
+        assertEquals("069a79f4-44e9-4726-a5be-e5b0a8bd5d8b", PlayerIds.normalize("069A79F4-44E9-4726-A5BE-E5B0A8BD5D8B"));
+        assertEquals("2535439361006376", PlayerIds.normalize("2535439361006376"));
+        assertEquals("named-1", PlayerIds.normalize("named-1"), "anderes bleibt unverändert");
+        assertNull(PlayerIds.normalize(null));
+    }
+
+    @Test
+    void doubleSlashCommandsKeepOneSlash() {
+        assertEquals("/set", org.helmvard.repo.ServerControlRepository.normalizeCommand("//Set"));
+        assertEquals("ban", org.helmvard.repo.ServerControlRepository.normalizeCommand("/Ban "));
+        assertNull(org.helmvard.repo.ServerControlRepository.normalizeCommand("///set"));
+    }
+
+    @Test
     void skinAcceptsCanonicalUuid() {
         assertTrue(SkinFetcher.isValidId("069a79f4-44e9-4726-a5be-e5b0a8bd5d8b"));
         assertTrue(PlayerIds.isJava("069a79f4-44e9-4726-a5be-e5b0a8bd5d8b"));

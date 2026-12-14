@@ -629,6 +629,10 @@ class EndToEndTest {
         assertTrue(java.contains("Java Edition") && java.contains("UUID kopieren"), "Java-Spieler mit UUID");
         String bedrock = get(admin, "/admin/player?xuid=2535439361006376").body();
         assertTrue(bedrock.contains("Bedrock Edition") && bedrock.contains("XUID kopieren"), "Bedrock-Spieler mit XUID");
+
+        presence("lobby", lobbyToken, "069A79F4-44E9-4726-A5BE-E5B0A8BD5D8B", "Notch", "10.9.9.1", "dev-j");
+        assertEquals(0, count("SELECT COUNT(*) FROM players WHERE xuid='069A79F4-44E9-4726-A5BE-E5B0A8BD5D8B' COLLATE utf8mb4_bin"),
+                "Großbuchstaben-UUID landet beim selben Spieler");
     }
 
     @Test

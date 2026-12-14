@@ -20,6 +20,13 @@ public final class PlayerIds {
         return true;
     }
 
+    /** UUIDs in Großbuchstaben (z. B. von eigenen API-Aufrufen) auf die Schreibweise der Plugins bringen; sonst unverändert. */
+    public static String normalize(String id) {
+        if (id == null) return null;
+        String lower = id.toLowerCase(java.util.Locale.ROOT);
+        return isJava(lower) ? lower : id;
+    }
+
     public static boolean isJava(String id) {
         return id != null && JAVA_UUID.matcher(id).matches();
     }

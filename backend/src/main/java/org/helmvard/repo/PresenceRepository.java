@@ -46,7 +46,7 @@ public final class PresenceRepository {
             c.setAutoCommit(false);
             try {
                 for (JsonNode p : playersArray) {
-                    String xuid = text(p, "xuid");
+                    String xuid = org.helmvard.PlayerIds.normalize(text(p, "xuid"));
                     if (xuid == null || xuid.isBlank()) continue;
 
                     String name = text(p, "name");

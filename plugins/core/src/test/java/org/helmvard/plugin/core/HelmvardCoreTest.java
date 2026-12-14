@@ -98,6 +98,19 @@ class HelmvardCoreTest {
     }
 
     @Test
+    void doubleSlashCommandsCanBeBlocked() {
+        core.applyControls(List.of(), List.of("/set"));
+        assertTrue(core.commandDenied("//set stone", false).isPresent(), "WorldEdit //set");
+        assertTrue(core.commandDenied("/set", false).isEmpty(), "anderer Befehl");
+    }
+
+    @Test
+    void syncLoopsStartRightAfterEnable() {
+        // Bans, Präsenz, Metriken und Panel-Befehle wie früher sofort, nicht erst nach einer Periode
+        assertEquals(4, platform.repeatDelays.stream().filter(d -> d <= 20).count(), platform.repeatDelays.toString());
+    }
+
+    @Test
     void activeMuteBlocksChat() {
         core.execute(new ServerCommand(1, "s", "MUTE", "{\"xuid\":\"123\",\"reason\":\"Spam\"}", null));
         var p = new PlayerRef("123", "Steve", null, null, null, null);
@@ -162,11 +175,13 @@ class HelmvardCoreTest {
         final Path dir;
         final List<PlayerRef> online = new ArrayList<>();
         final List<String> kicked = new ArrayList<>();
-        final List<String> messages = new ArrayList<>();
+        final List<String> messages = java.util.Collections.synchronizedList(new ArrayList<>());
         final Map<String, String> aliases = new LinkedHashMap<>();
         final Map<String, Boolean> plugins = new LinkedHashMap<>();
         final List<String> pluginStates = new ArrayList<>();
+        final List<Long> repeatDelays = new ArrayList<>();
         boolean controls = true;
+        final java.util.concurrent.atomic.AtomicInteger shutdowns = new java.util.concurrent.atomic.AtomicInteger();
 
         FakePlatform(Path dir) { this.dir = dir; }
 
@@ -179,8 +194,8 @@ class HelmvardCoreTest {
         public void title(PlayerRef p, String title, String subtitle) { messages.add(p.id() + ":" + title); }
         public void runSync(Runnable r) { r.run(); }
         public void runLaterSync(Runnable r, long ticks) { }
-        public void repeat(Runnable r, long delayTicks, long periodTicks, boolean async) { }
-        public void shutdown() { }
+        public void repeat(Runnable r, long delayTicks, long periodTicks, boolean async) { repeatDelays.add(delayTicks); }
+        public void shutdown() { shutdowns.incrementAndGet(); }
         public int maxPlayers() { return 20; }
         public Double tps() { return 20.0; }
         public boolean isKnownCommand(String label) { return true; }

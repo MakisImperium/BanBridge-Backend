@@ -27,7 +27,8 @@ public final class ServerControlRepository {
     /** Dieses Plugin selbst darf nie abgeschaltet werden, sonst wäre der Server nicht mehr steuerbar. */
     public static final Set<String> SELF = Set.of("helmvard", "banbridge");
 
-    private static final Pattern COMMAND = Pattern.compile("[a-z0-9][a-z0-9:_\\-]{0,63}");
+    /** Auch Befehle mit eigenem Schrägstrich wie WorldEdits //set (gespeichert als "/set"). */
+    private static final Pattern COMMAND = Pattern.compile("[a-z0-9][a-z0-9:_\\-]{0,63}|/[a-z0-9][a-z0-9:_\\-]{0,62}");
     private static final Pattern WORLD = Pattern.compile("[\\p{L}\\p{N} _\\-.]{1,64}");
 
     private final Db db;
@@ -141,7 +142,7 @@ public final class ServerControlRepository {
         audit.log(actor, blocked ? "servers.command.block" : "servers.command.unblock", "serverKey=" + serverKey + ", command=" + name);
     }
 
-    /** "/Ban " → "ban"; null wenn es kein gültiger Befehlsname ist. */
+    /** "/Ban " → "ban", "//set" → "/set"; null wenn es kein gültiger Befehlsname ist. */
     public static String normalizeCommand(String raw) {
         if (raw == null) return null;
         String s = raw.strip().toLowerCase(Locale.ROOT);
