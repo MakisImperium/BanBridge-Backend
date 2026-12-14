@@ -103,7 +103,7 @@ Maintenance without a console: `HV_NEW_PASSWORD=... java -jar helmvard.jar admin
 
 ## 🧰 Operations (`start.sh`)
 
-`./start.sh` without arguments opens a menu. Every action also works directly:
+`./start.sh` without arguments opens a menu. Every action also works directly. The script speaks **German and English**: `install` asks for the language and remembers it; override it any time with `--lang de|en` (for example `./start.sh --lang en status`) or `HV_LANG=en`.
 
 | Command | What it does |
 |---|---|
