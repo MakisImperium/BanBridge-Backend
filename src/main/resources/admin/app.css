@@ -4,6 +4,20 @@
  * (Auswahl, Schlüsselzahl, Hauptkurve), Live-Punkt als Erkennungszeichen. Raster: 4 px.
  */
 
+/* Geist und Geist Mono (SIL Open Font License, fonts/OFL.txt), lokal ausgeliefert wegen der CSP */
+@font-face {
+  font-family: "Geist";
+  src: url("/admin/assets/fonts/geist.woff2?v=1.10") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/admin/assets/fonts/geist-mono.woff2?v=1.10") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root {
   --bg-deep: #0f0f10;
   --bg: #141415;
@@ -27,8 +41,8 @@
   --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.4);
   --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 
-  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --mono: "Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font: "Geist", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --fast: 140ms;
   --enter: 360ms;
@@ -181,8 +195,13 @@ code, .mono { font-family: var(--mono); font-size: 12px; }
 .card-alert { border-color: color-mix(in srgb, var(--neg) 40%, transparent); }
 .card-key { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 
-.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.stat { background: var(--card); border: 1px solid var(--hair); border-radius: 12px; padding: 16px 20px; }
+/* Kennzahlen als eine Instrumentenleiste statt vier gleicher Kästen */
+.stats {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--card); border: 1px solid var(--hair); border-radius: 12px; overflow: hidden;
+}
+.stat { padding: 16px 20px; min-width: 0; }
+.stat + .stat { border-left: 1px solid var(--hair); }
 .stat-label { color: var(--text-2); font-size: 13px; }
 .stat-value { margin-top: 8px; font-size: 28px; line-height: 32px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .stat-key .stat-value { color: var(--accent); }
@@ -228,10 +247,23 @@ code, .mono { font-family: var(--mono); font-size: 12px; }
 .tools { display: flex; align-items: center; gap: 12px; }
 .search { position: relative; display: flex; align-items: center; color: var(--muted); }
 .search .i { position: absolute; left: 10px; pointer-events: none; }
-.search input { height: 32px; width: 220px; padding: 0 10px 0 32px; }
+.search input { height: 32px; width: 240px; padding: 0 32px; }
+.search .kbd { position: absolute; right: 8px; pointer-events: none; }
+.search input:focus ~ .kbd { opacity: 0; }
+.kbd {
+  display: inline-grid; place-items: center;
+  min-width: 18px; height: 18px; padding: 0 4px;
+  border: 1px solid var(--hair-strong); border-bottom-width: 2px; border-radius: 4px;
+  color: var(--muted); font: 11px/1 var(--mono);
+}
 .count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .table-wrap { overflow-x: auto; }
+/* Ab Desktop-Breite scrollt die Seite, nicht die Tabelle: dann bleibt der Kopf beim Scrollen stehen */
+@media (min-width: 1101px) {
+  .table-wrap { overflow: visible; }
+  thead th { position: sticky; top: 0; z-index: 1; background: var(--card); box-shadow: inset 0 -1px 0 var(--hair); }
+}
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { padding: 0 12px; height: 44px; text-align: left; vertical-align: middle; border-top: 1px solid var(--hair); white-space: nowrap; }
 th:first-child, td:first-child { padding-left: 20px; }
@@ -450,6 +482,35 @@ select.input { padding-right: 32px; appearance: none; background-image: linear-g
 .qr svg { display: block; width: 100%; height: 100%; }
 .code-input { font-family: var(--mono); font-size: 18px; letter-spacing: 0.2em; max-width: 200px; }
 
+/* Reiter in der Aktionsfläche, gleiche Form wie der Sprachumschalter */
+.tabs { display: flex; gap: 2px; padding: 2px; margin-bottom: 20px; border-radius: 8px; background: var(--raised); }
+.tab {
+  flex: 1; height: 28px; padding: 0 8px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted);
+  font: inherit; font-size: 13px; cursor: pointer;
+  transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.tab:hover { color: var(--text); }
+.tab.on { background: var(--card); color: var(--text); box-shadow: var(--highlight); }
+.action-panel .tab-panel + .tab-panel { margin-top: 24px; }
+.js .action-panel .tab-panel + .tab-panel { margin-top: 0; }
+.action-panel { position: sticky; top: 24px; }
+
+/* Online nach Server: ein Balken, der größte Server im Akzent */
+.row-2-1 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
+.stats-root > * + * { margin-top: 16px; }
+.share-card .card-meta { display: inline-flex; align-items: center; gap: 8px; }
+.share-bar { display: block; width: 100%; height: 12px; border-radius: 6px; overflow: hidden; background: var(--raised); }
+.share-bar .s0, .swatch.s0 { fill: var(--accent); background: var(--accent); }
+.share-bar .s1, .swatch.s1 { fill: var(--text-2); background: var(--text-2); }
+.share-bar .s2, .swatch.s2 { fill: var(--muted); background: var(--muted); }
+.share-bar .s3, .swatch.s3 { fill: var(--hair-strong); background: var(--hair-strong); }
+.share-legend { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 24px; }
+.share-legend li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto 48px; align-items: center; gap: 10px; }
+.swatch { width: 8px; height: 8px; border-radius: 2px; }
+.share-num { font-variant-numeric: tabular-nums; }
+.share-legend .muted { text-align: right; font-variant-numeric: tabular-nums; }
+
 /* ------------------------------------------------------------ Login */
 
 .is-login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
@@ -504,6 +565,10 @@ select.input { padding-right: 32px; appearance: none; background-image: linear-g
 @media (max-width: 1100px) {
   .schedule { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat:nth-child(3) { border-left: 0; }
+  .stat:nth-child(n+3) { border-top: 1px solid var(--hair); }
+  .row-2-1 { grid-template-columns: minmax(0, 1fr); }
+  .action-panel { position: static; }
   .split { grid-template-columns: minmax(0, 1fr); }
   .charts-small { grid-template-columns: minmax(0, 1fr); }
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }

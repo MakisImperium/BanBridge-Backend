@@ -373,7 +373,9 @@ public final class HttpApiServer {
             }
             ex.getResponseHeaders().set("Cache-Control", queryParam(ex, "v") != null
                     ? "public, max-age=31536000, immutable" : "no-cache");
-            sendBytes(ex, 200, name.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8", bytes);
+            String type = name.endsWith(".css") ? "text/css; charset=utf-8"
+                    : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
+            sendBytes(ex, 200, type, bytes);
         });
 
         route("/admin/lang", ex -> {
@@ -652,7 +654,7 @@ public final class HttpApiServer {
         route("/admin/api/live/players", ex -> {
             requireMethod(ex, "GET");
             if (!requireAdminApi(ex, "players.view")) return;
-            sendJson(ex, 200, adminRepo.playersLiveJson(requestLang(ex)));
+            sendJson(ex, 200, adminRepo.playersLiveJson(ctx(ex)));
         });
 
         route("/admin/api/live/bans", ex -> {

@@ -224,7 +224,7 @@ public final class Layout {
               <div class="card-head">
                 <h2>%s</h2>
                 <div class="tools">
-                  <label class="search">%s<input class="input" type="search" placeholder="%s" aria-label="%s" data-table-search></label>
+                  <label class="search">%s<input class="input" type="search" placeholder="%s" aria-label="%s" data-table-search><kbd class="kbd" aria-hidden="true">/</kbd></label>
                   <span class="count" data-table-count></span>
                   <button class="btn btn-ghost" type="button" data-table-csv="%s">%s<span>CSV</span></button>
                 </div>
@@ -288,7 +288,8 @@ public final class Layout {
     // ---------------------------------------------------------------- Assets
 
     public static byte[] asset(String name) {
-        if (!name.equals("app.css") && !name.equals("app.js")) return null;
+        // Feste Liste: kein Pfad aus der Anfrage erreicht andere Ressourcen
+        if (!java.util.Set.of("app.css", "app.js", "fonts/geist.woff2", "fonts/geist-mono.woff2").contains(name)) return null;
         try (InputStream is = Layout.class.getResourceAsStream("/admin/" + name)) {
             return is == null ? null : is.readAllBytes();
         } catch (Exception e) {

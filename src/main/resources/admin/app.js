@@ -160,6 +160,11 @@
       const v = json[el.dataset.stat];
       if (typeof v === "number") el.textContent = numFmt.format(v);
     });
+    // Vom Server gerenderte Bausteine, z. B. die Verteilung nach Server
+    for (const key in json.html || {}) {
+      const el = $(`[data-live-html="${key}"]`);
+      if (el) el.innerHTML = json.html[key];
+    }
   }
 
   async function reloadLive(target) {
@@ -203,6 +208,42 @@
     });
   }
   connectLive();
+
+  // ------------------------------------------------------------ Reiter und Tastatur
+
+  document.documentElement.classList.add("js");
+  $$("[data-tabs]").forEach((box) => {
+    const tabs = $$("[role=tab]", box);
+    const show = (tab, focus) => {
+      tabs.forEach((t) => {
+        const on = t === tab;
+        t.classList.toggle("on", on);
+        t.setAttribute("aria-selected", String(on));
+        t.tabIndex = on ? 0 : -1;
+        $("#" + t.getAttribute("aria-controls")).hidden = !on;
+      });
+      if (focus) tab.focus();
+    };
+    tabs.forEach((t, i) => {
+      t.addEventListener("click", () => show(t));
+      t.addEventListener("keydown", (ev) => {
+        const step = ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
+        if (step) show(tabs[(i + step + tabs.length) % tabs.length], true);
+      });
+    });
+    if (tabs.length) show(tabs[0]);
+  });
+
+  // "/" springt in die Tabellensuche
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const t = ev.target;
+    if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+    const search = $("[data-table-search]");
+    if (!search) return;
+    ev.preventDefault();
+    search.focus();
+  });
 
   // ------------------------------------------------------------ Kleine Helfer
 

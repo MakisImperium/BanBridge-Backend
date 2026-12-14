@@ -124,7 +124,19 @@ public final class AdminRepository {
     public String renderPlayersHtml(PageCtx ctx) throws Exception {
         PlayerCounts n = counts();
         return AdminPagesGame.players(ctx, n.online, n.total, n.withStats, n.activeBans, n.totalBans,
-                loadServerKeys(), playerRowsHtml(ctx.lang()));
+                loadServerKeys(), playerRowsHtml(ctx.lang()), onlineByServer());
+    }
+
+    private Map<String, Long> onlineByServer() throws Exception {
+        Map<String, Long> out = new LinkedHashMap<>();
+        try (Connection c = db.getConnection();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT online_server_key, COUNT(*) FROM players WHERE online=1 AND online_server_key IS NOT NULL " +
+                             "AND online_updated_at >= (CURRENT_TIMESTAMP(3) - INTERVAL " + ONLINE_STALE_SECONDS + " SECOND) GROUP BY online_server_key");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) out.put(rs.getString(1), rs.getLong(2));
+        }
+        return out;
     }
 
     public String renderPlayerDetailHtml(PageCtx ctx, String xuid) throws Exception {
@@ -555,7 +567,8 @@ public final class AdminRepository {
         audit(actorUsername, "players.broadcast", "target=" + safe(target) + ", message=" + safe(message));
     }
 
-    public String playersLiveJson(Lang lang) throws Exception {
+    public String playersLiveJson(PageCtx ctx) throws Exception {
+        Lang lang = ctx.lang();
         PlayerCounts n = counts();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("online", n.online);
@@ -564,6 +577,7 @@ public final class AdminRepository {
         out.put("activeBans", n.activeBans);
         out.put("totalBans", n.totalBans);
         out.put("rowsHtml", playerRowsHtml(lang));
+        out.put("html", Map.of("share", AdminPagesGame.serverShare(ctx, onlineByServer())));
         return Json.write(out);
     }
 

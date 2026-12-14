@@ -28,7 +28,7 @@ public final class AdminPagesGame {
     // ---------------------------------------------------------------- Spieler
 
     public static String players(PageCtx ctx, long online, long total, long withStats, long activeBans, long totalBans,
-                                 List<String> serverKeys, String rowsHtml) {
+                                 List<String> serverKeys, String rowsHtml, Map<String, Long> onlineByServer) {
         Lang l = ctx.lang();
 
         String stats = "<div class=\"stats\">"
@@ -45,8 +45,8 @@ public final class AdminPagesGame {
             opts.append("<option value=\"__all__\">").append(esc(ctx.t("Alle Server", "All servers"))).append("</option>");
             for (String sk : serverKeys) opts.append("<option value=\"").append(esc(sk)).append("\">").append(esc(sk)).append("</option>");
 
-            broadcast = card(ctx.t("Broadcast", "Broadcast"), esc(ctx.t("Nachricht an alle Spieler eines Servers", "Message to every player on a server")), """
-                <form class="broadcast" method="post" action="/admin/players/broadcast">
+            broadcast = card(ctx.t("Broadcast", "Broadcast"), null, """
+                <form class="stack" method="post" action="/admin/players/broadcast">
                   <select class="input" name="serverKey" aria-label="%s">%s</select>
                   <input class="input" name="message" maxlength="256" placeholder="%s" aria-label="%s" required>
                   <button class="btn btn-primary" type="submit">%s<span>%s</span></button>
@@ -63,7 +63,38 @@ public final class AdminPagesGame {
                 ctx.t("Zuletzt gesehen", "Last seen"), ctx.t("Stats aktualisiert", "Stats updated"));
 
         String sub = "<span data-stat=\"online\">" + esc(num(l, online)) + "</span> " + esc(ctx.t("Spieler online", "players online"));
-        return page(ctx, "players", ctx.t("Spieler", "Players"), sub, "", stats + broadcast + table);
+        String share = card(ctx.t("Online nach Server", "Online by server"), dot("on") + " Live",
+                "<div data-live-html=\"share\">" + serverShare(ctx, onlineByServer) + "</div>", "share-card");
+        String row = "<div class=\"row-2-1\">" + share + broadcast + "</div>";
+        return page(ctx, "players", ctx.t("Spieler", "Players"), sub, "", stats + row + table);
+    }
+
+    /**
+     * Anteil der Online-Spieler je Server als ein gestapelter Balken. Der größte Server trägt den Akzent,
+     * die übrigen stehen in Graustufen. SVG statt Inline-Styles, damit die CSP streng bleibt.
+     */
+    public static String serverShare(PageCtx ctx, Map<String, Long> onlineByServer) {
+        long total = onlineByServer.values().stream().mapToLong(Long::longValue).sum();
+        if (total == 0) return empty(ctx.t("Gerade ist niemand online", "Nobody is online right now"));
+        List<Map.Entry<String, Long>> list = onlineByServer.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed()).toList();
+        StringBuilder bar = new StringBuilder("<svg class=\"share-bar\" viewBox=\"0 0 1000 12\" preserveAspectRatio=\"none\" aria-hidden=\"true\">");
+        StringBuilder legend = new StringBuilder("<ul class=\"share-legend\">");
+        double x = 0;
+        for (int i = 0; i < list.size(); i++) {
+            var e = list.get(i);
+            double w = 1000.0 * e.getValue() / total;
+            String tone = "s" + Math.min(i, 3);
+            // 2 Einheiten Lücke zwischen den Segmenten
+            bar.append("<rect class=\"").append(tone).append("\" x=\"").append(String.format(java.util.Locale.ROOT, "%.1f", x))
+                    .append("\" width=\"").append(String.format(java.util.Locale.ROOT, "%.1f", Math.max(0, w - (i < list.size() - 1 ? 2 : 0))))
+                    .append("\" height=\"12\"/>");
+            x += w;
+            legend.append("<li><span class=\"swatch ").append(tone).append("\"></span><span class=\"mono\">").append(esc(e.getKey()))
+                    .append("</span><span class=\"share-num\">").append(e.getValue()).append("</span><span class=\"muted\">")
+                    .append(Math.round(100.0 * e.getValue() / total)).append(" %</span></li>");
+        }
+        return bar.append("</svg>").toString() + legend.append("</ul>");
     }
 
     public static String playerRow(Lang lang, String xuid, String name, boolean online, String onlineUpdatedIso,
@@ -275,6 +306,13 @@ public final class AdminPagesGame {
                     "<ul class=\"plain\">" + items + "</ul>", "card-alert"));
         }
 
+        long bans = x.timeline().stream().filter(e -> "BAN".equals(e.kind())).count();
+        long warns = x.timeline().stream().filter(e -> "WARN".equals(e.kind())).count();
+        long kicks = x.timeline().stream().filter(e -> "KICK".equals(e.kind())).count();
+        String record = "<div><dt>" + esc(ctx.t("Akte", "Record")) + "</dt><dd>"
+                + esc(bans + " " + ctx.t(bans == 1 ? "Bann" : "Bans", bans == 1 ? "ban" : "bans") + " · "
+                + warns + " " + ctx.t(warns == 1 ? "Verwarnung" : "Verwarnungen", warns == 1 ? "warning" : "warnings") + " · "
+                + kicks + " " + ctx.t(kicks == 1 ? "Kick" : "Kicks", kicks == 1 ? "kick" : "kicks")) + "</dd></div>";
         String formerNames = x.names().size() > 1
                 ? "<div><dt>" + esc(ctx.t("Frühere Namen", "Former names")) + "</dt><dd>"
                 + esc(String.join(", ", x.names().stream().skip(1).map(ModerationRepository.NameEntry::name).toList())) + "</dd></div>"
@@ -287,6 +325,7 @@ public final class AdminPagesGame {
               <div><dt>%s</dt><dd>%s</dd></div>
               <div><dt>%s</dt><dd>%s</dd></div>
               %s
+              %s
             </dl>
             """.formatted(
                 esc(ctx.t("Spielzeit", "Playtime")), esc(formatSeconds(p.playtimeSeconds())),
@@ -294,7 +333,7 @@ public final class AdminPagesGame {
                 esc(num(l, p.deaths())),
                 esc(ctx.t("Zuletzt gesehen", "Last seen")), time(p.lastSeenIso(), true),
                 esc(ctx.t("Status geändert", "Status changed")), time(p.onlineUpdatedIso(), true),
-                formerNames)));
+                record, formerNames)));
 
         if (ban != null) {
             String expires = ban.expiresAtIso() == null ? esc(ctx.t("Permanent", "Permanent")) : time(ban.expiresAtIso(), false);
@@ -331,20 +370,26 @@ public final class AdminPagesGame {
                     ctx.t("Account", "Account"), ctx.t("Gemeinsam", "Shared"), ctx.t("Zuletzt gesehen", "Last seen"), "Status"));
         }
 
-        StringBuilder right = new StringBuilder();
-        right.append(card(ctx.t("Bann", "Ban"), null, banForm(ctx, p.xuid(), ban != null, x)));
+        // Eine Aktionsfläche mit Reitern statt fünf gestapelter Formulare
+        List<String[]> tabs = new java.util.ArrayList<>();
+        tabs.add(new String[]{"ban", ctx.t("Bann", "Ban"), banForm(ctx, p.xuid(), ban != null, x)});
         if (ctx.can("players.moderate")) {
-            right.append(card(ctx.t("Verwarnen und Stummschalten", "Warn and mute"), null, warnMuteForms(ctx, p.xuid(), x.mute())));
-            right.append(card(ctx.t("Notiz", "Note"), esc(ctx.t("Nur im Panel sichtbar", "Only visible in the panel")), """
+            tabs.add(new String[]{"warn", ctx.t("Warnen", "Warn"), warnForm(ctx, p.xuid())});
+            tabs.add(new String[]{"mute", ctx.t("Stumm", "Mute"), muteForm(ctx, p.xuid(), x.mute())});
+            tabs.add(new String[]{"note", ctx.t("Notiz", "Note"), """
                 <form class="stack" method="post" action="/admin/player/note">
                   <input type="hidden" name="xuid" value="%s">
-                  <textarea class="input" name="note" rows="3" maxlength="512" aria-label="%s" required></textarea>
+                  %s
                   <button class="btn" type="submit">%s</button>
                 </form>
-                """.formatted(esc(p.xuid()), esc(ctx.t("Notiz", "Note")), esc(ctx.t("Notiz speichern", "Save note")))));
+                """.formatted(esc(p.xuid()),
+                    field(ctx.t("Notiz für das Team", "Note for the team"), "<textarea class=\"input\" name=\"note\" rows=\"4\" maxlength=\"512\" required></textarea>",
+                            ctx.t("Nur im Panel sichtbar", "Only visible in the panel")),
+                    esc(ctx.t("Notiz speichern", "Save note")))});
         }
-        if (ctx.can("server.commands")) right.append(card(ctx.t("Live-Aktionen", "Live actions"), null, liveActions(ctx, p)));
+        if (ctx.can("server.commands")) tabs.add(new String[]{"live", "Live", liveActions(ctx, p)});
 
+        String right = actionPanel(ctx, tabs);
         String body = "<div class=\"split\"><div class=\"split-main\">" + left + "</div><div class=\"split-side\">" + right + "</div></div>";
         String backBtn = "<a class=\"btn btn-ghost\" href=\"/admin/players\">" + AdminIcons.back() + "<span>" + esc(ctx.t("Alle Spieler", "All players")) + "</span></a>";
         return page(ctx, "players", p.name(), "<span class=\"sub-line\">" + sub + "</span><span class=\"sub-line\">" + status + "</span>", backBtn, body);
@@ -450,8 +495,8 @@ public final class AdminPagesGame {
                 esc(ctx.t("Bannen", "Ban player")));
     }
 
-    private static String warnMuteForms(PageCtx ctx, String xuid, ModerationRepository.Mute mute) {
-        String warn = """
+    private static String warnForm(PageCtx ctx, String xuid) {
+        return """
             <form class="stack" method="post" action="/admin/player/warn">
               <input type="hidden" name="xuid" value="%s">
               %s
@@ -461,7 +506,9 @@ public final class AdminPagesGame {
                 field(ctx.t("Verwarnung", "Warning"), "<input class=\"input\" name=\"reason\" maxlength=\"255\" required>",
                         ctx.t("Der Spieler sieht sie im Spiel, wenn er online ist", "The player sees it in game if online")),
                 esc(ctx.t("Verwarnen", "Warn")));
+    }
 
+    private static String muteForm(PageCtx ctx, String xuid, ModerationRepository.Mute mute) {
         String muteForm;
         if (mute != null) {
             muteForm = """
@@ -496,7 +543,24 @@ public final class AdminPagesGame {
                     esc(ctx.t("Unbegrenzt", "Unlimited")),
                     esc(ctx.t("Stummschalten", "Mute")));
         }
-        return warn + "<hr>" + muteForm;
+        return muteForm;
+    }
+
+    /** Reiterleiste; ohne JavaScript stehen alle Formulare untereinander. */
+    private static String actionPanel(PageCtx ctx, List<String[]> tabs) {
+        StringBuilder bar = new StringBuilder();
+        StringBuilder panels = new StringBuilder();
+        boolean first = true;
+        for (String[] t : tabs) {
+            bar.append("<button type=\"button\" role=\"tab\" class=\"tab").append(first ? " on" : "").append("\" id=\"tab-").append(t[0])
+                    .append("\" aria-controls=\"panel-").append(t[0]).append("\" aria-selected=\"").append(first).append("\">").append(esc(t[1])).append("</button>");
+            panels.append("<div class=\"tab-panel\" role=\"tabpanel\" id=\"panel-").append(t[0]).append("\" aria-labelledby=\"tab-").append(t[0])
+                    .append("\" data-tab-panel>").append(t[2]).append("</div>");
+            first = false;
+        }
+        return "<section class=\"card action-panel\" data-tabs><div class=\"card-head\"><h2>" + esc(ctx.t("Aktionen", "Actions"))
+                + "</h2></div><div class=\"tabs\" role=\"tablist\" aria-label=\"" + esc(ctx.t("Aktionen", "Actions")) + "\">" + bar + "</div>"
+                + panels + "</section>";
     }
 
     private static String liveActions(PageCtx ctx, PlayerView p) {

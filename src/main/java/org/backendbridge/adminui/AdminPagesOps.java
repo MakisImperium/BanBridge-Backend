@@ -120,7 +120,7 @@ public final class AdminPagesOps {
         for (var s : items) {
             rows.append("<tr><td data-sort=\"").append(esc(s.nextRunIso())).append("\">").append(time(s.nextRunIso(), false)).append("</td><td>")
                     .append(s.intervalMinutes() == null ? esc(ctx.t("einmalig", "once")) : esc(ctx.t("alle ", "every ")) + every(s.intervalMinutes()))
-                    .append("</td><td class=\"mono\">").append(esc("__all__".equals(s.target()) ? ctx.t("alle Server", "all servers") : s.target()))
+                    .append("</td><td>").append("__all__".equals(s.target()) ? esc(ctx.t("Alle Server", "All servers")) : "<span class=\"mono\">" + esc(s.target()) + "</span>")
                     .append("</td><td class=\"wrap\">").append(esc(s.message())).append("</td><td>").append(esc(s.createdBy()))
                     .append("</td><td class=\"actions\"><form method=\"post\" action=\"/admin/broadcasts/delete\"><input type=\"hidden\" name=\"id\" value=\"")
                     .append(s.id()).append("\"><button class=\"btn btn-sm btn-ghost\" type=\"submit\">").append(esc(ctx.t("Löschen", "Delete")))
