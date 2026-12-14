@@ -1,6 +1,6 @@
 package org.backendbridge.repo;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.backendbridge.Db;
 import org.backendbridge.LiveBus;
 
@@ -202,7 +202,7 @@ public final class PresenceRepository {
 
     private static String text(JsonNode n, String field) {
         JsonNode v = (n == null) ? null : n.get(field);
-        return (v == null || v.isNull()) ? null : v.asText(null);
+        return (v == null || v.isNull()) ? null : v.asString(null);
     }
 
     private static boolean boolVal(JsonNode n, String field, boolean defaultValue) {
@@ -210,7 +210,7 @@ public final class PresenceRepository {
         if (v == null || v.isNull()) return defaultValue;
         if (v.isBoolean()) return v.asBoolean(defaultValue);
         if (v.isNumber()) return v.asInt(0) != 0;
-        String s = v.asText("");
+        String s = v.asString("");
         if (s.isBlank()) return defaultValue;
         return "true".equalsIgnoreCase(s) || "1".equals(s) || "yes".equalsIgnoreCase(s);
     }

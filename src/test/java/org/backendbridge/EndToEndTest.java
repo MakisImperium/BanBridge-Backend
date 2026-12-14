@@ -4,7 +4,7 @@ import org.backendbridge.repo.*;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class EndToEndTest {
 
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4").withDatabaseName("banbridge");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:9.7").withDatabaseName("banbridge");
 
     static Db db;
     static HttpApiServer http;

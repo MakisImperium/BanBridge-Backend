@@ -1,7 +1,7 @@
 package org.backendbridge;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.backendbridge.adminui.AdminPagesAuth;
@@ -196,7 +196,7 @@ public final class HttpApiServer {
             if (p == null) return;
             JsonNode root = readJson(ex);
             if (root == null) return;
-            String serverKey = requireServerKey(ex, p, root.path("serverKey").asText(null));
+            String serverKey = requireServerKey(ex, p, root.path("serverKey").asString(null));
             if (serverKey == null) return;
             touchServerSeen(serverKey);
             metricsRepo.ingest(serverKey, root);
@@ -209,7 +209,7 @@ public final class HttpApiServer {
             if (p == null) return;
             JsonNode root = readJson(ex);
             if (root == null) return;
-            String serverKey = requireServerKey(ex, p, root.path("serverKey").asText(null));
+            String serverKey = requireServerKey(ex, p, root.path("serverKey").asString(null));
             if (serverKey == null) return;
             JsonNode players = root.get("players");
             if (players == null || !players.isArray()) {
@@ -232,7 +232,7 @@ public final class HttpApiServer {
                 sendError(ex, 400, "bad_request", "ban missing");
                 return;
             }
-            String serverKey = requireServerKey(ex, p, root.path("serverKey").asText(null));
+            String serverKey = requireServerKey(ex, p, root.path("serverKey").asString(null));
             if (serverKey == null) return;
             touchServerSeen(serverKey);
             bansRepo.reportServerBan(serverKey, ban);
@@ -261,7 +261,7 @@ public final class HttpApiServer {
                 sendError(ex, 400, "bad_request", "id missing");
                 return;
             }
-            String serverKey = requireServerKey(ex, p, root.path("serverKey").asText(null));
+            String serverKey = requireServerKey(ex, p, root.path("serverKey").asString(null));
             if (serverKey == null) return;
             touchServerSeen(serverKey);
             commandsRepo.ackCommand(serverKey, id);
@@ -310,7 +310,7 @@ public final class HttpApiServer {
         if (body == null) return null;
         try {
             return Json.OM.readTree(body);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             sendError(ex, 400, "bad_request", "invalid_json");
             return null;
         }

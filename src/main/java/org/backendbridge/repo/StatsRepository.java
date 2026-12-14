@@ -1,6 +1,6 @@
 package org.backendbridge.repo;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.backendbridge.Db;
 import org.backendbridge.LiveBus;
 
@@ -112,7 +112,7 @@ public final class StatsRepository {
 
     private static String text(JsonNode n, String field) {
         JsonNode v = (n == null) ? null : n.get(field);
-        return (v == null || v.isNull()) ? null : v.asText(null);
+        return (v == null || v.isNull()) ? null : v.asString(null);
     }
 
     private static long longVal(JsonNode n, String field) {

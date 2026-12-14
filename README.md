@@ -8,15 +8,16 @@ Central ban management, player stats and live presence for a network of Minecraf
 
 ## Requirements
 
-- Java 21 or newer
-- Maven 3.8+
-- MySQL 8.0+ (MariaDB 10.6+ should work, but is not covered by the tests)
+- Java 25 (LTS) or newer
+- MySQL 8.4 LTS or 9.7 LTS (the tests run on 9.7; MariaDB is untested)
 - Docker, only to run the end-to-end tests
+
+Maven does not need to be installed: the wrapper (`./mvnw`, `mvnw.cmd`) downloads the pinned Maven version.
 
 ## Quick start
 
 ```bash
-mvn clean package
+./mvnw clean package
 java -jar target/BackendBridge-1.0-SNAPSHOT.jar            # uses ./backend.yml, creates it if missing
 java -jar target/BackendBridge-1.0-SNAPSHOT.jar /etc/bb.yml # or a config path
 ```
@@ -117,10 +118,10 @@ Run it behind a TLS-terminating reverse proxy in production.
 ## Development
 
 ```bash
-mvn test
+./mvnw test
 ```
 
-`UnitTests` run without a database. `EndToEndTest` starts MySQL 8.4 in Docker (Testcontainers) and goes through migration, login, permissions, bans, tokens and the push channel. Without Docker it is skipped.
+`UnitTests` run without a database. `EndToEndTest` starts MySQL 9.7 in Docker (Testcontainers) and goes through migration, login, permissions, bans, tokens and the push channel. Without Docker it is skipped.
 
 Layout:
 
