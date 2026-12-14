@@ -123,7 +123,7 @@ code, .mono { font-family: var(--mono); font-size: 12px; }
 .brand { display: flex; align-items: center; gap: 12px; padding: 0 8px; }
 .mark {
   width: 28px; height: 28px; flex: none;
-  fill: none; stroke: var(--accent); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+  fill: var(--accent); stroke: none;
 }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
 .brand-name { font-size: 15px; line-height: 20px; font-weight: 600; }

@@ -696,7 +696,8 @@ public final class HttpApiServer {
             ex.getResponseHeaders().set("Cache-Control", queryParam(ex, "v") != null
                     ? "public, max-age=31536000, immutable" : "no-cache");
             String type = name.endsWith(".css") ? "text/css; charset=utf-8"
-                    : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
+                    : name.endsWith(".woff2") ? "font/woff2"
+                    : name.endsWith(".svg") ? "image/svg+xml" : "text/javascript; charset=utf-8";
             sendBytes(ex, 200, type, bytes);
         });
 

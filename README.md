@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🛡️ Helmvard
+<img src="docs/helmvard-icon.svg" width="112" height="112" alt="Helmvard logo">
+
+# Helmvard
 
 **The control room for a network of Minecraft Bedrock servers: bans, moderation, player analytics, plugin control and an end-to-end encrypted team chat, in one web panel that is for your team only.**
 

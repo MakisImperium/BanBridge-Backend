@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Helmvard</title>
+  <rect width="512" height="512" rx="112" fill="#141415"/>
+  <!-- Schild als Helm, T-Visier ausgespart -->
+  <path fill="#e8a33d" fill-rule="evenodd" d="M256 92 L396 140 V252 C396 340 338 396 256 426 C174 396 116 340 116 252 V140 Z
+    M188 214 a22 22 0 0 0 0 44 H234 V338 a22 22 0 0 0 44 0 V258 H324 a22 22 0 0 0 0 -44 Z"/>
+</svg>

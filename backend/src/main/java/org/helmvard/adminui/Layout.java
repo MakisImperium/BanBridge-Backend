@@ -52,6 +52,7 @@ public final class Layout {
               <meta name="viewport" content="width=device-width, initial-scale=1">
               <meta name="color-scheme" content="dark light">
               <title>%s</title>
+              <link rel="icon" type="image/svg+xml" href="/admin/assets/favicon.svg">
               <link rel="stylesheet" href="/admin/assets/app.css?v=%s">
               <script src="/admin/assets/app.js?v=%s" defer></script>
             </head>
@@ -304,7 +305,7 @@ public final class Layout {
 
     public static byte[] asset(String name) {
         // Feste Liste: kein Pfad aus der Anfrage erreicht andere Ressourcen
-        if (!java.util.Set.of("app.css", "app.js", "chat.js", "fonts/geist.woff2", "fonts/geist-mono.woff2").contains(name)) return null;
+        if (!java.util.Set.of("app.css", "app.js", "chat.js", "favicon.svg", "fonts/geist.woff2", "fonts/geist-mono.woff2").contains(name)) return null;
         try (InputStream is = Layout.class.getResourceAsStream("/admin/" + name)) {
             return is == null ? null : is.readAllBytes();
         } catch (Exception e) {

@@ -11,9 +11,9 @@ public final class AdminIcons {
         return "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\">" + inner + "</svg>";
     }
 
-    /** Marke: Brückenbogen über zwei Pfeilern. */
+    /** Marke: Helm-Schild mit T-Visier (gleiche Form wie docs/helmvard-icon.svg). */
     public static String mark() {
-        return "<svg class=\"mark\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 18h18\"/><path d=\"M6 18v-7\"/><path d=\"M18 18v-7\"/><path d=\"M3 9c3 0 6 4 9 4s6-4 9-4\"/></svg>";
+        return "<svg class=\"mark\" viewBox=\"84 87 344 344\" aria-hidden=\"true\"><path fill-rule=\"evenodd\" d=\"M256 92 L396 140 V252 C396 340 338 396 256 426 C174 396 116 340 116 252 V140 Z M188 214 a22 22 0 0 0 0 44 H234 V338 a22 22 0 0 0 44 0 V258 H324 a22 22 0 0 0 0 -44 Z\"/></svg>";
     }
 
     public static String players() { return svg("<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87\"/><path d=\"M16 3.13a4 4 0 0 1 0 7.75\"/>"); }
