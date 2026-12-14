@@ -160,6 +160,7 @@ public final class HelmvardPnx extends PluginBase implements Listener, Platform 
         var map = getServer().getCommandMap();
         List<InventoryRequest.PluginEntry> plugins = new ArrayList<>();
         for (Plugin p : getServer().getPluginManager().getPlugins().values()) {
+            if (isServerItself(p)) continue;
             PluginDescription d = p.getDescription();
             List<InventoryRequest.CommandEntry> cmds = new ArrayList<>();
             Map<String, Object> declared = d.getCommands();
@@ -193,7 +194,7 @@ public final class HelmvardPnx extends PluginBase implements Listener, Platform 
     public Map<String, Boolean> pluginStates() {
         Map<String, Boolean> out = new LinkedHashMap<>();
         for (Plugin p : getServer().getPluginManager().getPlugins().values()) {
-            if (p != this) out.put(p.getDescription().getName(), p.isEnabled());
+            if (p != this && !isServerItself(p)) out.put(p.getDescription().getName(), p.isEnabled());
         }
         return out;
     }
@@ -202,7 +203,7 @@ public final class HelmvardPnx extends PluginBase implements Listener, Platform 
     public void setPluginEnabled(String name, boolean enabled) {
         var pm = getServer().getPluginManager();
         Plugin p = pm.getPlugin(name);
-        if (p == null || p == this) return;
+        if (p == null || p == this || isServerItself(p)) return;
         if (enabled) pm.enablePlugin(p);
         else pm.disablePlugin(p);
     }
@@ -210,6 +211,11 @@ public final class HelmvardPnx extends PluginBase implements Listener, Platform 
     @Override public boolean supportsControls() { return true; }
 
     // ----------------------------------------------------------------- Hilfen
+
+    /** PNX führt sich selbst als internes Plugin "PowerNukkitX"; das darf das Panel weder sehen noch abschalten. */
+    private static boolean isServerItself(Plugin p) {
+        return "PowerNukkitX".equals(p.getDescription().getName());
+    }
 
     private static PlayerRef ref(Player p) {
         String world = null;
