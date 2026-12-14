@@ -1,0 +1,9 @@
+.git
+.github
+.idea
+target
+backups
+.env
+*.md
+handoff-*.md
+deploy/*.local

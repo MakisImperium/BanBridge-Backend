@@ -1,2 +1,8 @@
-mvnw text eol=lf
-*.cmd text eol=crlf
+# Skripte und Container-Dateien laufen unter Linux: immer LF, auch bei Windows-Checkouts
+*.sh       text eol=lf
+mvnw       text eol=lf
+Dockerfile text eol=lf
+*.yml      text eol=lf
+Caddyfile  text eol=lf
+# Windows-Skripte (mvnw.cmd) brauchen CRLF
+*.cmd      text eol=crlf

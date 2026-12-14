@@ -1,194 +1,276 @@
-# BackendBridge
+<div align="center">
 
-Central ban management, player stats and live presence for a network of Minecraft Bedrock servers, with a web admin panel.
+# 🛡️ Helmvard
 
-- Game servers report presence, stats, metrics and their own bans, and receive ban changes and commands (kick, message, broadcast).
-- Admins work in a web panel: players, bans, server performance, users, roles, game servers and an audit log.
-- Changes reach game servers instantly over a push channel; polling keeps working as a fallback.
-- Moderation beyond bans: warnings, mutes, notes, ban templates with escalation, alt-account detection, a timeline per player.
-- Team only: there are no public pages. Everything except the game-server API requires an admin login.
-- Operations: server alerts (low TPS, server silent), scheduled announcements, restart and ban reload per server, Discord webhook, 2FA for admins.
+**The control room for a network of Minecraft Bedrock servers: bans, moderation, player analytics, plugin control and an end-to-end encrypted team chat, in one web panel that is for your team only.**
 
-## Requirements
+[![Java 25](https://img.shields.io/badge/Java-25%20LTS-f89820?logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/25/)
+[![MySQL](https://img.shields.io/badge/MySQL-8.4%20%7C%209.7-4479a1?logo=mysql&logoColor=white)](https://dev.mysql.com/)
+[![Docker](https://img.shields.io/badge/run-Docker%20Compose-2496ed?logo=docker&logoColor=white)](#-quick-start)
+[![CodeQL](https://github.com/MakisImperium/BanBridge-Backend/actions/workflows/codeql.yml/badge.svg)](https://github.com/MakisImperium/BanBridge-Backend/actions/workflows/codeql.yml)
+[![License](https://img.shields.io/badge/license-proprietary-lightgrey)](#-license)
 
-- Java 25 (LTS) or newer
-- MySQL 8.4 LTS or 9.7 LTS (the tests run on 9.7; MariaDB is untested)
-- Docker, only to run the end-to-end tests
+[Features](#-features) · [Quick start](#-quick-start) · [Operations](#-operations-startsh) · [Configuration](#-configuration) · [Game server API](#-game-server-api) · [Admin panel](#-admin-panel) · [Security](#-security) · [Development](#-development)
 
-Maven does not need to be installed: the wrapper (`./mvnw`, `mvnw.cmd`) downloads the pinned Maven version.
+</div>
 
-## Quick start
+> [!NOTE]
+> Helmvard was called **BackendBridge / BanBridge** before. Existing installations keep working: the old `BB_*` variables and `backend.yml` are still read, the database is upgraded automatically, and the game-server plugin takes over its old config.
+
+---
+
+## ✨ Features
+
+| | |
+|---|---|
+| 🎮 **Game server sync** | Servers report presence, stats, metrics and their own bans, and receive ban changes and commands (kick, message, broadcast, warn, mute). |
+| 🧩 **Server management** | See every plugin on every server, what it does, which commands it has and which default commands it **overrides**. Disable plugins and block commands from the panel (own permission, re-applied after every restart). |
+| 📈 **Player analytics** | Sessions, active and new players per day, a weekday × hour heatmap, return rates after 1/7/30 days, regulars who stopped playing, popular servers, worlds and commands. |
+| 🧭 **Risk score** | Every player gets a 0–100 score with reasons: ban evasion, banned alts, record, unusual K/D, brand-new account. |
+| 🛠️ **Root cause analysis** | Average TPS by player count, the player count where lag starts, every drop below 15 TPS with its likely cause (RAM, CPU, players). |
+| 🔨 **Moderation** | Warnings, mutes, notes, ban templates with escalation, alt-account and ban-evasion detection, a timeline per player, skins via mc-api.io. |
+| 👥 **Team** | Profiles with picture, rank and last seen; team directory; moderation stats per member; invite with starter password; simple user management. |
+| 💬 **Team chat** | Channels and direct messages, **end-to-end encrypted** in the browser. The server cannot read them. |
+| 🚀 **Setup in minutes** | `./start.sh install` runs everything as a Docker service (optionally with automatic HTTPS), then a setup assistant in the browser does the rest. |
+| 🔒 **Team only** | No public pages. Everything except the game-server API needs a login with mandatory 2FA. |
+
+```mermaid
+flowchart LR
+    GS["🎮 Game servers<br/>(Helmvard plugin)"] -- "presence · stats · metrics · inventory" --> HV["🛡️ Helmvard"]
+    HV -- "SSE push: commands · bans · mutes · controls" --> GS
+    HV <--> DB[("MySQL")]
+    Team["🧑‍💼 Team"] -- "HTTPS (Caddy) · 2FA · E2E chat" --> HV
+    HV -. "alerts · logins" .-> DC["💬 Discord"]
+```
+
+## 🚀 Quick start
+
+You need a Linux server with **Docker** and **Docker Compose v2**. Nothing else: Java, Maven and MySQL run in containers.
+
+```bash
+git clone https://github.com/MakisImperium/BanBridge-Backend.git helmvard
+cd helmvard
+./start.sh install
+```
+
+The installer asks for the network name, time zone, a **domain** (then Caddy gets a certificate automatically) or a port, and an optional Discord webhook. It generates all secrets, builds the image, starts the services and shows a **secret setup link**. Open it in your browser:
+
+1. **Network**: name and message prefix (with a live colour-code preview)
+2. **Main account**: password for `root`, the protected emergency account
+3. **Your account**: a personal admin account for everyday work
+4. **Game server**: the first server key; the assistant shows its token and the finished plugin config
+
+After that the setup assistant is locked for good. Sign in, set up 2FA, and a short tour shows you around.
+
+> [!IMPORTANT]
+> The encrypted team chat needs a secure context: **HTTPS** (domain mode) or `localhost` (e.g. via `ssh -L 8080:127.0.0.1:8080 server`).
+
+**Connect a game server:** put `Helmvard.jar` (from the [plugin repository](https://github.com/MakisImperium/BanBridge-Client)) into the server's `plugins` folder and fill `plugins/Helmvard/config.yml` with `baseUrl`, `serverKey` and `serverToken` from the setup assistant or from *Servers* in the panel.
+
+<details>
+<summary><b>Without Docker</b></summary>
+
+Requirements: Java 25, MySQL 8.4 LTS or 9.7 LTS.
+
+```sql
+CREATE DATABASE helmvard CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'helmvard'@'%' IDENTIFIED BY '...';
+GRANT ALL ON helmvard.* TO 'helmvard'@'%';
+```
 
 ```bash
 ./mvnw clean package
-java -jar target/BackendBridge-1.0-SNAPSHOT.jar            # uses ./backend.yml, creates it if missing
-java -jar target/BackendBridge-1.0-SNAPSHOT.jar /etc/bb.yml # or a config path
+java -jar target/helmvard.jar                       # uses ./helmvard.yml, creates it if missing
+java -jar target/helmvard.jar /etc/helmvard.yml     # or a config path
 ```
 
-On start the backend migrates the database schema on its own (Flyway, `src/main/resources/db/migration`).
-An existing database from before Flyway is adopted as version 1 and only receives the newer migrations; data stays untouched.
-An empty database gets the full schema. You only create the database and the user:
+On an empty database Helmvard prints the setup link to the log (`HV_SETUP_TOKEN` fixes the token). With `HV_ROOT_PASSWORD_HASH` set it skips the assistant and creates `root` directly.
 
-```sql
-CREATE DATABASE banbridge CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'banbridge'@'%' IDENTIFIED BY '...';
-GRANT ALL ON banbridge.* TO 'banbridge'@'%';
-```
+Console commands: `stop` · `resetroot <newPassword>` · `reset2fa <user>`.
+Maintenance without a console: `HV_NEW_PASSWORD=... java -jar helmvard.jar admin resetroot [config]` · `java -jar helmvard.jar admin reset2fa <user> [config]`.
 
-If no `root` admin exists yet, one is created and its password is printed once to the console.
-Console commands: `stop`, `resetroot <newPassword>`.
+</details>
 
-## Configuration
+## 🧰 Operations (`start.sh`)
 
-`backend.yml` holds the defaults. Every value can be overridden by an environment variable, so secrets never have to live in the file:
+`./start.sh` without arguments opens a menu. Every action also works directly:
+
+| Command | What it does |
+|---|---|
+| `install` | Guided setup and start. Can be run again to change settings; data and secrets are kept. |
+| `setup-link` | Shows the link to the setup assistant while setup is pending. |
+| `start` · `stop` · `restart` · `status` | Service control. Services restart on their own after a crash or reboot (`restart: unless-stopped`). |
+| `logs [lines]` | Live log of the panel. |
+| `update` | `git pull`, automatic backup, rebuild, restart. Database changes are applied on start. |
+| `backup` | Database dump to `./backups` (gzip, mode 600). |
+| `restore <file>` | Restores a dump; makes a backup first. |
+| `reset-root` | New password for `root` (asked hidden, passed via environment, never as an argument). |
+| `reset-2fa <user>` | Turns 2FA off for an account (lost phone); it is set up again at next sign-in. |
+| `config` | Shows settings (no secrets) and lets you change them. |
+| `uninstall [--purge]` | Removes the services; `--purge` also deletes all data after two confirmations. |
+
+All settings and secrets live in `.env` (mode 600, git-ignored). **Keep a copy of `.env` with your backups**: without `DATA_KEY`, 2FA secrets cannot be decrypted.
+
+## 🔧 Configuration
+
+`helmvard.yml` holds the defaults. Every value can be overridden by an environment variable, so secrets never have to live in the file. The old `BB_*` names still work.
 
 | Variable | YAML key | Default |
 |---|---|---|
-| `BB_WEB_BIND` | `web.bind` | `0.0.0.0` |
-| `BB_WEB_PORT` | `web.port` | `8080` |
-| `BB_DB_URL` | `db.jdbcUrl` | required |
-| `BB_DB_USER` | `db.username` | |
-| `BB_DB_PASSWORD` | `db.password` | |
-| `BB_SERVER_AUTH_ENABLED` | `serverAuth.enabled` | `true` |
-| `BB_SERVER_TOKEN` | `serverAuth.token` | shared legacy token, optional |
-| `BB_SERVER_NAME` | `admin.serverName` | `MyServer` |
-| `BB_ROOT_PASSWORD_HASH` | `admin.rootPasswordHash` | empty: random password on first start |
-| `BB_BROADCAST_PREFIX` | `admin.broadcastPrefix` | `§8[§bBackendBridge§8] §r` |
-| `BB_DATA_KEY` | `admin.dataKey` | empty: 2FA secrets stored unencrypted; set to `openssl rand -base64 32` |
-| `BB_DISCORD_WEBHOOK` | `features.discordWebhookUrl` | empty: no Discord messages |
-| `BB_IP_RETENTION_DAYS` | `features.ipRetentionDays` | `90` |
+| `HV_WEB_BIND` | `web.bind` | `0.0.0.0` |
+| `HV_WEB_PORT` | `web.port` | `8080` |
+| `HV_DB_URL` | `db.jdbcUrl` | **required** |
+| `HV_DB_USER` | `db.username` | |
+| `HV_DB_PASSWORD` | `db.password` | |
+| `HV_SERVER_AUTH_ENABLED` | `serverAuth.enabled` | `true` |
+| `HV_SERVER_TOKEN` | `serverAuth.token` | shared legacy token, optional |
+| `HV_SERVER_NAME` | `admin.serverName` | `MyServer` (the name set in the panel wins) |
+| `HV_ROOT_PASSWORD_HASH` | `admin.rootPasswordHash` | empty: setup assistant on an empty database |
+| `HV_BROADCAST_PREFIX` | `admin.broadcastPrefix` | `§8[§bHelmvard§8] §r` (the prefix set in the panel wins) |
+| `HV_DATA_KEY` | `admin.dataKey` | empty: 2FA secrets stored unencrypted; set to `openssl rand -base64 32` |
+| `HV_DISCORD_WEBHOOK` | `features.discordWebhookUrl` | empty: no Discord messages |
+| `HV_IP_RETENTION_DAYS` | `features.ipRetentionDays` | `90` |
+| `HV_TIME_ZONE` | `features.timeZone` | `Europe/Berlin` (day boundaries and heatmap) |
+| `HV_SETUP_TOKEN` | | token of the setup link (random if unset) |
 
-Generate a password hash: `java -cp target/BackendBridge-1.0-SNAPSHOT.jar org.backendbridge.PrintPasswordHash <password>`.
+Network name and message prefix can be changed at any time under *Settings*; they apply without a restart.
 
-## Game server API
+## 🔌 Game server API
 
-Every request except `health` needs `Authorization: Bearer <token>`.
-
-**Tokens.** Create each game server in the admin panel under *Servers*. It gets its own token, shown once and stored only as SHA-256.
-A server token may only act for its own `serverKey`; requests for another key are rejected with `403`.
-The shared token from `serverAuth.token` still works for every server, so existing plugins keep running.
-Once every server has its own token, remove the shared one.
+Every request except `health` needs `Authorization: Bearer <token>`. Create each game server under *Servers*; it gets its own token (shown once, stored as SHA-256). A server token may only act for its own `serverKey`.
 
 | Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/server/health` | `{"status":"ok","serverTime":"…","dbOk":true}` |
-| POST | `/api/server/presence` | `{"serverKey":"lobby","snapshot":true,"players":[{"xuid":"…","name":"…","online":true,"ip":"…","hwid":"…"}]}` |
-| POST | `/api/server/stats/batch` | `{"players":[{"xuid":"…","name":"…","playtimeDeltaSeconds":60,"killsDelta":1,"deathsDelta":0}]}` |
-| POST | `/api/server/metrics` | `{"serverKey":"lobby","ramUsedMb":2048,"ramMaxMb":4096,"cpuLoad":0.42,"playersOnline":31,"playersMax":100,"tps":19.9,"rxKbps":420,"txKbps":980}` |
-| GET | `/api/server/bans/changes?since=<ISO-8601>` | Ban changes since a point in time (`BAN_UPSERT` entries) |
-| POST | `/api/server/bans/report` | `{"serverKey":"lobby","ban":{"xuid":"…","reason":"…","durationSeconds":86400,"ip":"…","hwid":"…"}}` |
-| GET | `/api/server/commands/poll?serverKey=…&sinceId=0` | Open commands (`KICK`, `MESSAGE`, `BROADCAST`, …) |
-| POST | `/api/server/commands/ack` | `{"serverKey":"lobby","id":42}` |
-| GET | `/api/server/mutes/active` | Active mutes: `{"mutes":[{"xuid":"…","reason":"…","createdAt":"…","expiresAt":null}]}` |
-| GET | `/api/server/events?serverKey=…` | Push channel, see below |
+|:---:|---|---|
+| `GET` | `/api/server/health` | Health check |
+| `POST` | `/api/server/presence` | Online players (also feeds sessions and analytics) |
+| `POST` | `/api/server/stats/batch` | Playtime, kills, deaths; optional world time and command uses |
+| `POST` | `/api/server/metrics` | RAM, CPU, TPS, players, network |
+| `POST` | `/api/server/inventory` | Plugins and commands of the server; the response is the desired state |
+| `GET` | `/api/server/bans/changes?since=<ISO-8601>` | Ban changes with IP/device targets |
+| `POST` | `/api/server/bans/report` | Report a ban issued on the server |
+| `GET` | `/api/server/commands/poll?serverKey=…&sinceId=0` | Open commands |
+| `POST` | `/api/server/commands/ack` | Acknowledge a command |
+| `GET` | `/api/server/mutes/active` | Active mutes |
+| `GET` | `/api/server/events?serverKey=…` | Push channel (SSE): `commands`, `bans`, `mutes` |
 
-Request bodies are limited to 1 MB. Name a player only when you know it: a presence or stats entry without `name` keeps the stored name.
+<details>
+<summary><b>📦 New payloads</b></summary>
 
-### Push channel
+**`POST /api/server/inventory`**
+```json
+{"serverKey":"lobby","software":"Nukkit","version":"1.0","plugins":[
+  {"name":"Essentials","version":"1.2","description":"…","authors":["…"],"enabled":true,"commands":[
+    {"name":"ban","description":"…","aliases":["eban"],"overrides":["ban"],"shadowedBy":null}]}]}
+```
+Response (also sent as command `APPLY_CONTROLS`): `{"disabledPlugins":["…"],"blockedCommands":["home"]}`
 
-`GET /api/server/events?serverKey=lobby` is a Server-Sent Events stream. It sends:
+**`POST /api/server/stats/batch`** with usage (daily totals, no player link)
+```json
+{"serverKey":"lobby","players":[…],"worlds":[{"world":"spawn","seconds":120}],"commands":[{"command":"home","count":3}]}
+```
 
-- `commands`: new commands are waiting, call `commands/poll` now
-- `bans`: bans changed, call `bans/changes` now
-- `mutes`: mutes changed, call `mutes/active` now
-- a keep-alive comment every 15 seconds; the connection also counts as "last seen"
+</details>
 
-The events are hints only, the data still comes from the endpoints above. A plugin that keeps polling works as before.
-In the admin panel, *Servers* shows per server whether it is connected via push.
+**Commands** from `commands/poll` (acknowledge each with `commands/ack`): `KICK`, `MESSAGE`, `BROADCAST`, `WARN`, `MUTE`, `UNMUTE`, `REFRESH_BANS`, `SHUTDOWN`, `APPLY_CONTROLS`.
 
-### What a plugin has to handle
+## 💻 Admin panel
 
-Commands from `commands/poll` (`payloadJson` is a JSON string). Acknowledge each one with `commands/ack`.
+Pages appear in the navigation only with the matching permission. Roles combine permissions freely under *Roles*.
 
-| `cmdType` | Payload | Expected behavior |
-|---|---|---|
-| `KICK` | `{"xuid","reason"}` | kick the player |
-| `MESSAGE` | `{"xuid","message"}` | private message |
-| `BROADCAST` | `{"message"}` | message to every player |
-| `WARN` | `{"xuid","reason"}` | show the warning to the player (title or chat) |
-| `MUTE` | `{"xuid","reason","expiresAt"}` | block chat until `expiresAt` (`null` = until unmuted) |
-| `UNMUTE` | `{"xuid"}` | allow chat again |
-| `REFRESH_BANS` | `{}` | load `bans/changes` from the beginning |
-| `SHUTDOWN` | `{"reason"}` | stop the server; the host restarts it |
-
-`bans/changes` entries carry `targets`: `[{"type":"IP","value":"…"},{"type":"HWID","value":"…"}]`.
-A player whose IP or device matches an active ban target should be refused as well (alt-account bans).
-On start, a plugin loads `mutes/active` once and then follows the `mutes` push event.
-
-## Admin panel
-
-Open `http://<host>:8080/admin/`. Pages appear in the navigation only with the matching permission.
-
-| Page | Permission |
+| Area | Permission |
 |---|---|
-| Players, player detail | `players.view` |
-| Ban / unban | `bans.ban` / `bans.unban` |
-| Bans | `bans.view` |
-| Server stats | `stats.view` |
-| Kick, message, broadcast | `server.commands` |
-| Servers and tokens | `servers.manage` |
-| Users | `users.manage` |
-| Roles and permissions | `roles.manage` |
-| Audit log | `audit.view` |
-| Alt accounts, ban IP/device and alts | `players.alts` |
-| Warn, mute, notes | `players.moderate` |
-| Ban templates | `bans.templates` |
-| Announcements | `broadcasts.manage` |
+| Players, player detail · alt accounts | `players.view` · `players.alts` |
+| Warn, mute, notes · ban / unban · templates | `players.moderate` · `bans.ban` / `bans.unban` · `bans.templates` |
+| Bans · server stats | `bans.view` · `stats.view` |
+| Analytics (activity, popularity, risk) | `analytics.view` |
+| Team directory, profiles | every team member |
+| Moderation stats per team member | `team.view` |
+| Team chat · create channels | `chat.use` · `chat.channels` |
+| Kick, message, broadcast, restart | `server.commands` |
+| Servers and tokens · plugins and commands · disable/block | `servers.manage` · `servers.view` · `servers.plugins` |
+| Users · roles · audit log · settings · announcements | `users.manage` · `roles.manage` · `audit.view` · `settings.manage` · `broadcasts.manage` |
 
-Ban templates hold a reason and duration steps in hours, e.g. `24, 168, 0`: the first ban with this template lasts 24 h, the second 7 days, every further one is permanent.
+## 🔒 Security
 
-Server alerts open when a server has not reported for 2 minutes (only servers active in the last 24 h) or its last three TPS values average below 15. They show in the panel and go to Discord.
+> [!WARNING]
+> **2FA is mandatory and cannot be switched off.** New accounts with a starter password must first set their own password, then 2FA; until then only the account page is open.
 
-Security in short:
+<details open>
+<summary><b>Team chat encryption</b></summary>
 
-- Sessions are stored in the database (only the SHA-256 of the cookie), survive restarts and expire after 12 hours. A password reset signs the user out everywhere.
+- Each member has an ECDH P-256 key pair created in the browser. The private key leaves the browser only encrypted with the member's chat passphrase (PBKDF2-SHA-256, 600,000 rounds, AES-256-GCM). On a known device it stays as a non-extractable key in IndexedDB.
+- Every chat has an AES-256-GCM key per version, wrapped for each member via ECDH + HKDF-SHA-256. Messages bind channel, key version and sender as associated data.
+- Removing a member creates a new key version; new members receive the history from any member who is online.
+- The server stores only public keys, wrapped keys and ciphertext. It still sees metadata: who wrote when in which chat.
+- A forgotten chat passphrase cannot be recovered by anyone. After setting up new keys, earlier messages come back as soon as another member of each chat is online.
+
+</details>
+
+<details open>
+<summary><b>Authentication & sessions</b></summary>
+
+- Sessions are stored in the database (only the SHA-256 of the cookie), survive restarts and expire after 12 hours. Password reset, disabling an account and "sign out everywhere" end all sessions.
 - Login is throttled: 5 failures per IP and user, 20 per IP, within 15 minutes. Invalid server tokens: 30 per IP within 15 minutes, then `429`.
-- Passwords: PBKDF2-HMAC-SHA256 with 600,000 iterations; older hashes are upgraded on the next login. New passwords need 12+ characters, must not contain the username and must not be on a list of common passwords.
-- 2FA is mandatory and cannot be switched off: until it is set up, an admin (including `root`) only sees the account page, and every permission, page, action and live API stays locked. 2FA secrets are encrypted with AES-256-GCM when `dataKey` is set; existing plaintext secrets are encrypted on startup. Keep the key safe, losing it means every admin has to set up 2FA again (`reset2fa <user>`).
-- A Discord message is sent when an admin signs in from a different IP than last time.
-- Cookies are `HttpOnly` and `SameSite=Lax`, plus `Secure` when the request came over HTTPS (directly or `X-Forwarded-Proto: https`).
-- Form posts from other sites are rejected (`Sec-Fetch-Site` / `Origin`). Logout is a POST.
-- Strict Content Security Policy: no inline scripts or styles, no external resources.
-- `root` can only be reset from the console, not from the panel.
-- 2FA per admin (TOTP, any authenticator app) under *Account*. Lost phone: console command `reset2fa <user>`.
+- Passwords: PBKDF2-HMAC-SHA256 with 600,000 iterations. New passwords need 12+ characters, must not contain the username and must not be on a list of common passwords. Starter passwords are 16 random characters.
+- 2FA secrets are encrypted with AES-256-GCM when `dataKey` is set.
+- The setup assistant needs a secret one-time link, compares it in constant time and locks itself after use.
+- `root` can only be reset from the console or `./start.sh reset-root`, not from the panel.
+
+</details>
+
+<details open>
+<summary><b>Web hardening</b></summary>
+
+- Cookies are `HttpOnly` and `SameSite=Lax`, plus `Secure` over HTTPS.
+- Form and JSON posts from other sites are rejected (`Sec-Fetch-Site` / `Origin`).
+- Strict Content Security Policy: no inline scripts or styles, no external resources. Charts are server-side SVG; skins are fetched by the backend (TLS 1.3 only), never by the browser.
+- Profile pictures are re-encoded to a 256 px PNG; size and dimensions are checked before decoding.
+
+</details>
+
+<details open>
+<summary><b>Data & privacy</b></summary>
+
 - IP and device id of players inactive for `ipRetentionDays` are deleted automatically, as are IP/device targets of old bans.
-- The database connection always runs in UTC, so ban end times do not shift with the server's time zone.
+- Sessions are kept 400 days, metrics 30 days. World and command usage is stored as daily totals without any player link.
+- Viewing a player profile sends the player's XUID to mc-api.io to show the skin; mention this in your privacy policy.
 
-Run it behind a TLS-terminating reverse proxy in production. [`deploy/Caddyfile`](deploy/Caddyfile) is a ready-made config: automatic certificates, TLS 1.3 only, and hybrid post-quantum key exchange (`X25519MLKEM768`, ML-KEM per FIPS 203) with plain X25519 as fallback. Bind the backend to `127.0.0.1` (`BB_WEB_BIND`) so it is reachable only through the proxy. `X-Forwarded-For` is honored only when the direct peer is loopback, so login throttling keeps working per client behind a local proxy and cannot be bypassed from outside.
+</details>
 
-Dependabot (`.github/dependabot.yml`) proposes dependency updates weekly, CodeQL (`.github/workflows/codeql.yml`) scans every push.
+### Production
 
-Everything else (password hashes, session and server tokens, TOTP) uses symmetric primitives and hashes, which are not meaningfully weakened by quantum computers.
+`./start.sh install` with a domain runs Caddy in front ([`deploy/Caddyfile`](deploy/Caddyfile)): automatic certificates, **TLS 1.3 only**, hybrid post-quantum key exchange (`X25519MLKEM768`) with X25519 as fallback. The panel container is then bound to `127.0.0.1` and reachable only through Caddy; the database has no port outside the Docker network.
 
-## Development
+Dependabot proposes dependency updates weekly, CodeQL scans every push.
+
+## 🧪 Development
 
 ```bash
 ./mvnw test
 ```
 
-`UnitTests` run without a database. `EndToEndTest` starts MySQL 9.7 in Docker (Testcontainers) and covers migration, login with 2FA, permissions, bans with templates and alts, mutes, alerts, announcements, tokens and the push channel. Without Docker it is skipped.
-
-Layout:
+| Test | Needs | Covers |
+|---|---|---|
+| `UnitTests` | nothing | analytics maths, risk score, root cause analysis, avatars, colour codes, password policy, and a guard that released migrations never change |
+| `EndToEndTest` | Docker (skipped without) | MySQL 9.7 via Testcontainers: migrations, setup assistant, login with 2FA and starter passwords, permissions, bans, alts, mutes, alerts, sessions, analytics, server control, chat rules |
 
 ```
-src/main/java/org/backendbridge/
-  BackendMain, AppConfig, Db           start, config, connection pool + migrations
-  HttpApiServer                        all routes, one virtual thread per request
-  ServerAuth, AdminAuth, LoginThrottle authentication
-  LiveBus                              SSE for the admin panel and game servers
-  repo/                                database access
-  adminui/                             HTML of the admin pages
+src/main/java/org/helmvard/
+├── BackendMain, AppConfig, Db             start, config, connection pool + migrations, admin CLI
+├── HttpApiServer                          all routes, one virtual thread per request
+├── ServerAuth, AdminAuth, LoginThrottle   authentication
+├── Avatars, SkinFetcher, LiveBus          profile pictures, skins, SSE
+├── repo/                                  database access (analytics, chat, server control, settings, …)
+└── adminui/                               HTML of the pages
 src/main/resources/
-  admin/app.css, admin/app.js          look and behavior of the panel
-  db/migration/                        Flyway migrations (V1 = schema before Flyway)
+├── admin/app.css, app.js, chat.js         look and behaviour, E2E chat
+└── db/migration/                          Flyway migrations
+Dockerfile, docker-compose.yml, start.sh   running it as a service
 ```
 
-New schema change: add `V<n>__description.sql` to `db/migration`. Never edit a migration that has already shipped.
+> [!IMPORTANT]
+> New schema change: add `V<n>__description.sql`. **Never edit a migration that has already shipped**; a unit test fails if you do.
 
-## License
+## 📄 License
 
 Proprietary. All rights reserved.
-
-## Credits
-
-Built for admins who are tired of "it says online, but he's gone", and want a system that stays correct under real-world conditions.

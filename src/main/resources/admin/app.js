@@ -1,4 +1,4 @@
-// BackendBridge Admin: Verhalten aller Seiten. Keine Abhängigkeiten, keine Inline-Skripte (CSP).
+// Helmvard Admin: Verhalten aller Seiten. Keine Abhängigkeiten, keine Inline-Skripte (CSP).
 (() => {
   "use strict";
 
@@ -9,25 +9,123 @@
   const t = (deText, enText) => (de ? deText : enText);
   const locale = de ? "de-DE" : "en-US";
 
-  // ------------------------------------------------------------ Toasts
+  // ------------------------------------------------------------ Meldungen
+
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const ICONS = {
+    success: "M20 6 9 17l-5-5",
+    error: "M18 6 6 18M6 6l12 12",
+    info: "M12 16v-4M12 8h.01",
+  };
+  function icon(path, cls) {
+    const svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", cls);
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("d", path);
+    svg.appendChild(p);
+    return svg;
+  }
 
   const toastBox = $("#toasts");
-  function toast(msg, type = "info") {
+  /** Meldung mit Titel; bleibt bei Fehlern länger stehen und pausiert, solange die Maus darüber ist. */
+  function toast(msg, type = "info", title) {
     if (!toastBox || !msg) return;
+    if (!ICONS[type]) type = "info";
     const el = document.createElement("div");
-    el.className = "toast " + type;
-    const dot = document.createElement("span");
-    dot.className = "dot";
+    el.className = "toast toast-" + type;
+    el.setAttribute("role", type === "error" ? "alert" : "status");
+    const body = document.createElement("div");
+    body.className = "toast-body";
+    const head = document.createElement("strong");
+    head.textContent = title || { success: t("Erledigt", "Done"), error: t("Das hat nicht geklappt", "That did not work"), info: t("Hinweis", "Note") }[type];
     const text = document.createElement("span");
     text.textContent = msg;
-    el.append(dot, text);
+    body.append(head, text);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "toast-close";
+    close.setAttribute("aria-label", t("Schließen", "Close"));
+    close.appendChild(icon(ICONS.error, "i"));
+    const bar = document.createElement("span");
+    bar.className = "toast-bar";
+    el.append(icon(ICONS[type], "toast-icon"), body, close, bar);
     toastBox.appendChild(el);
-    requestAnimationFrame(() => el.classList.add("in"));
-    setTimeout(() => {
+
+    const life = type === "error" ? 7000 : 4000;
+    bar.style.animationDuration = life + "ms";
+    let left = life, started = Date.now(), timer;
+    const remove = () => {
       el.classList.remove("in");
-      setTimeout(() => el.remove(), 220);
-    }, type === "error" ? 6000 : 3200);
+      el.classList.add("out");
+      setTimeout(() => el.remove(), 260);
+    };
+    const run = () => {
+      started = Date.now();
+      timer = setTimeout(remove, left);
+    };
+    el.addEventListener("mouseenter", () => {
+      clearTimeout(timer);
+      left -= Date.now() - started;
+      el.classList.add("paused");
+    });
+    el.addEventListener("mouseleave", () => {
+      el.classList.remove("paused");
+      run();
+    });
+    close.addEventListener("click", () => {
+      clearTimeout(timer);
+      remove();
+    });
+    requestAnimationFrame(() => el.classList.add("in"));
+    run();
   }
+  window.hvToast = toast;
+
+  // ------------------------------------------------------------ Bestätigungsdialog
+
+  /** Eigener Dialog statt confirm(): mit Titel, Gefahr-Hervorhebung und Tastatur (Esc bricht ab). */
+  function ask(message, { danger = false, confirmLabel } = {}) {
+    return new Promise((resolve) => {
+      const dlg = document.createElement("dialog");
+      dlg.className = "modal" + (danger ? " modal-danger" : "");
+      const h = document.createElement("h2");
+      h.textContent = danger ? t("Bist du sicher?", "Are you sure?") : t("Bitte bestätigen", "Please confirm");
+      const p = document.createElement("p");
+      p.textContent = message;
+      const row = document.createElement("div");
+      row.className = "modal-actions";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "btn";
+      cancel.textContent = t("Abbrechen", "Cancel");
+      const ok = document.createElement("button");
+      ok.type = "button";
+      ok.className = "btn " + (danger ? "btn-danger-solid" : "btn-primary");
+      ok.textContent = confirmLabel || t("Fortfahren", "Continue");
+      row.append(cancel, ok);
+      dlg.append(icon(danger ? "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" : ICONS.info, "modal-icon"), h, p, row);
+      document.body.appendChild(dlg);
+      const done = (v) => {
+        dlg.classList.add("closing");
+        setTimeout(() => {
+          dlg.close();
+          dlg.remove();
+        }, 160);
+        resolve(v);
+      };
+      cancel.addEventListener("click", () => done(false));
+      ok.addEventListener("click", () => done(true));
+      dlg.addEventListener("cancel", (ev) => {
+        ev.preventDefault();
+        done(false);
+      });
+      dlg.showModal();
+      (danger ? cancel : ok).focus();
+    });
+  }
+  window.hvAsk = ask;
 
   (function toastFromUrl() {
     const url = new URL(location.href);
@@ -42,7 +140,7 @@
   // ------------------------------------------------------------ Cookie-Hinweis
 
   const cookieNote = $("[data-cookie-note]");
-  if (cookieNote && !document.cookie.split(";").some((c) => c.trim().startsWith("bb_cookie_consent="))) {
+  if (cookieNote && !document.cookie.split(";").some((c) => c.trim().startsWith("hv_cookie_consent="))) {
     const back = $("[data-cookie-back]", cookieNote);
     if (back) back.value = location.pathname + location.search;
     cookieNote.hidden = false;
@@ -205,6 +303,7 @@
       }
       targets.forEach((tg) => reloadLive(tg).catch(() => {}));
       liveHandlers.forEach((h) => h(targets));
+      document.dispatchEvent(new CustomEvent("hv:live", { detail: targets }));
     });
   }
   connectLive();
@@ -274,10 +373,18 @@
   });
 
   document.addEventListener("submit", (ev) => {
+    // Formulare, die ein Skript selbst abschickt (z. B. Chat), nicht sperren
+    if (ev.defaultPrevented) return;
     const form = ev.target;
-    const ask = ev.submitter?.dataset.confirmButton || form.dataset.confirm;
-    if (ask && !confirm(ask)) {
+    const question = ev.submitter?.dataset.confirmButton || form.dataset.confirm;
+    if (question && form.dataset.confirmed !== "1") {
       ev.preventDefault();
+      const submitter = ev.submitter;
+      ask(question, { danger: form.hasAttribute("data-confirm-danger") || !!submitter?.classList.contains("btn-danger") }).then((yes) => {
+        if (!yes) return;
+        form.dataset.confirmed = "1";
+        form.requestSubmit(submitter || undefined);
+      });
       return;
     }
     // Ortszeit des Browsers als ISO mitschicken, damit der Server die richtige Zeitzone kennt
@@ -320,6 +427,228 @@
       cb.disabled = false;
     }
   });
+
+  // ------------------------------------------------------------ Setup-Assistent
+
+  const wiz = $("[data-wizard]");
+  if (wiz) {
+    const steps = $$("[data-step]", wiz);
+    const prog = $$("[data-wizard-progress] li", wiz);
+    const back = $("[data-wizard-back]", wiz), next = $("[data-wizard-next]", wiz);
+    const fin = $("[data-wizard-finish]", wiz), count = $("[data-wizard-count]", wiz);
+    let i = 0;
+    wiz.classList.add("is-stepped");
+    const show = () => {
+      steps.forEach((st, k) => (st.hidden = k !== i));
+      prog.forEach((p, k) => {
+        p.classList.toggle("on", k === i);
+        p.classList.toggle("done", k < i);
+      });
+      back.hidden = i === 0;
+      next.hidden = i === steps.length - 1;
+      fin.hidden = i !== steps.length - 1;
+      count.textContent = `${i + 1} / ${steps.length}`;
+      $$("[data-summary-out]", wiz).forEach((o) => {
+        const src = $(`[data-summary="${o.dataset.summaryOut}"]`, wiz);
+        o.textContent = src && src.value.trim() ? src.value.trim() : t("später", "later");
+      });
+      $("input:not([type=hidden])", steps[i])?.focus();
+    };
+    // Prüft nur den sichtbaren Schritt; Passwort-Wiederholung und "Pflicht, wenn Benutzername gesetzt"
+    const valid = () => {
+      for (const inp of $$("input", steps[i])) {
+        const w = inp.dataset.requiredWith;
+        if (w) inp.required = !!$(`[name="${w}"]`, wiz).value.trim();
+        const m = inp.dataset.match;
+        inp.setCustomValidity(m && inp.value !== $(`[name="${m}"]`, wiz).value ? t("Stimmt nicht überein", "Does not match") : "");
+        if (!inp.checkValidity()) {
+          inp.reportValidity();
+          return false;
+        }
+      }
+      return true;
+    };
+    next.addEventListener("click", () => {
+      if (!valid()) return;
+      i++;
+      show();
+    });
+    back.addEventListener("click", () => {
+      i--;
+      show();
+    });
+    wiz.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && ev.target.tagName === "INPUT" && i < steps.length - 1) {
+        ev.preventDefault();
+        next.click();
+      }
+    });
+    wiz.addEventListener("submit", (ev) => {
+      for (let k = 0; k < steps.length; k++) {
+        i = k;
+        if (!valid()) {
+          ev.preventDefault();
+          show();
+          return;
+        }
+      }
+    });
+    show();
+  }
+
+  // ------------------------------------------------------------ Profilbild
+
+  $$("[data-avatar-input]").forEach((input) => {
+    input.addEventListener("change", async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        toast(t("Das Bild ist größer als 5 MB", "The picture is larger than 5 MB"), "error");
+        return;
+      }
+      const label = input.closest("label");
+      label?.classList.add("is-busy");
+      try {
+        const r = await fetch("/admin/account/avatar", { method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } });
+        if (!r.ok) {
+          const j = await r.json().catch(() => ({}));
+          throw new Error(j.details || t("Hochladen fehlgeschlagen", "Upload failed"));
+        }
+        location.href = "/admin/account?toastType=success&toast=" + encodeURIComponent(t("Profilbild gespeichert", "Picture saved"));
+      } catch (e) {
+        toast(e.message, "error");
+      } finally {
+        label?.classList.remove("is-busy");
+        input.value = "";
+      }
+    });
+  });
+
+  // ------------------------------------------------------------ Präfix-Vorschau (Minecraft-Farbcodes)
+
+  function renderMc(target, text, tail) {
+    target.replaceChildren();
+    const wrap = document.createElement("span");
+    wrap.className = "mc";
+    let color = "f", styles = "", run = "";
+    const flush = () => {
+      if (!run) return;
+      const sp = document.createElement("span");
+      sp.className = "mc-" + color + [...styles].map((c) => " mc-" + c).join("");
+      sp.textContent = run;
+      wrap.appendChild(sp);
+      run = "";
+    };
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      const code = (text[i + 1] || "").toLowerCase();
+      if ((ch === "§" || ch === "&") && "0123456789abcdefklmnor".includes(code) && code) {
+        flush();
+        if ("0123456789abcdef".includes(code)) {
+          color = code;
+          styles = "";
+        } else if (code === "r") {
+          color = "f";
+          styles = "";
+        } else if (code !== "k" && !styles.includes(code)) styles += code;
+        i++;
+        continue;
+      }
+      run += ch;
+    }
+    flush();
+    target.append(wrap, tail);
+  }
+  $$("[data-prefix-input]").forEach((input) => {
+    const preview = $("[data-prefix-preview]");
+    if (!preview) return;
+    const tail = preview.lastElementChild.cloneNode(true);
+    input.addEventListener("input", () => renderMc(preview, input.value, tail.cloneNode(true)));
+  });
+
+  // ------------------------------------------------------------ Einführung beim ersten Login
+
+  if (document.body.classList.contains("show-tour")) {
+    const has = (href) => !!$(`.nav a[href="${href}"]`);
+    const steps = [
+      { title: t("Willkommen im Team", "Welcome to the team"), text: t(
+          "Helmvard ist eure Leitstelle: Spieler, Bans, Server und Team an einem Ort. In vier kurzen Schritten zeigen wir dir das Wichtigste.",
+          "Helmvard is your control room: players, bans, servers and team in one place. Four short steps show you the essentials.") },
+      has("/admin/players") && { title: t("Spieler", "Players"), sel: '.nav a[href="/admin/players"]', text: t(
+          "Hier findest du jeden Spieler. Auf seiner Seite verwarnst, mutest, kickst oder bannst du ihn, siehst Zweitaccounts und sein Risiko.",
+          "Find every player here. On their page you warn, mute, kick or ban them and see alt accounts and their risk.") },
+      has("/admin/analytics") && { title: t("Analysen", "Analytics"), sel: '.nav a[href="/admin/analytics"]', text: t(
+          "Wann wird gespielt, was ist beliebt, wer bleibt weg? Die Analysen beantworten das mit echten Zahlen.",
+          "When do people play, what is popular, who stopped coming? Analytics answers that with real numbers.") },
+      has("/admin/chat") && { title: t("Teamchat", "Team chat"), sel: '.nav a[href="/admin/chat"]', text: t(
+          "Kanäle und Privatnachrichten, Ende-zu-Ende-verschlüsselt. Nicht einmal der Server kann mitlesen.",
+          "Channels and direct messages, end-to-end encrypted. Not even the server can read them.") },
+      { title: t("Dein Profil", "Your profile"), sel: ".me-link", text: t(
+          "Lade ein Profilbild hoch und schreib ein paar Worte über dich. So erkennt dich das Team sofort.",
+          "Upload a picture and write a few words about yourself. That way the team recognises you right away.") },
+    ].filter(Boolean);
+
+    let i = 0;
+    const dlg = document.createElement("dialog");
+    dlg.className = "modal tour";
+    document.body.appendChild(dlg);
+    const finish = () => {
+      $$(".tour-spot").forEach((e) => e.classList.remove("tour-spot"));
+      dlg.classList.add("closing");
+      setTimeout(() => dlg.remove(), 160);
+      fetch("/admin/onboarded", { method: "POST" }).catch(() => {});
+    };
+    const render = () => {
+      const s = steps[i];
+      $$(".tour-spot").forEach((e) => e.classList.remove("tour-spot"));
+      if (s.sel) $(s.sel)?.classList.add("tour-spot");
+      dlg.replaceChildren();
+      const dots = document.createElement("div");
+      dots.className = "tour-dots";
+      steps.forEach((_, k) => {
+        const d = document.createElement("span");
+        if (k === i) d.className = "on";
+        dots.appendChild(d);
+      });
+      const h = document.createElement("h2");
+      h.textContent = s.title;
+      const p = document.createElement("p");
+      p.textContent = s.text;
+      const row = document.createElement("div");
+      row.className = "modal-actions";
+      const skip = document.createElement("button");
+      skip.type = "button";
+      skip.className = "btn btn-ghost";
+      skip.textContent = t("Überspringen", "Skip");
+      skip.addEventListener("click", () => { dlg.close(); finish(); });
+      const next = document.createElement("button");
+      next.type = "button";
+      next.className = "btn btn-primary";
+      next.textContent = i === steps.length - 1 ? t("Los geht's", "Let's go") : t("Weiter", "Next");
+      next.addEventListener("click", () => {
+        if (i === steps.length - 1) {
+          dlg.close();
+          finish();
+          return;
+        }
+        i++;
+        dlg.classList.remove("step");
+        void dlg.offsetWidth; // Animation pro Schritt neu starten
+        dlg.classList.add("step");
+        render();
+      });
+      row.append(skip, next);
+      dlg.append(dots, h, p, row);
+      next.focus();
+    };
+    dlg.addEventListener("cancel", (ev) => {
+      ev.preventDefault();
+      dlg.close();
+      finish();
+    });
+    render();
+    dlg.showModal();
+  }
 
   // ------------------------------------------------------------ Server-Statistik
 

@@ -1,18 +1,22 @@
-# TLS termination for BanBridge (Caddy 2.10+).
-# Replace the domain; Caddy obtains and renews the certificate automatically.
-# Run the backend with BB_WEB_BIND=127.0.0.1 so it is reachable only through Caddy.
+# TLS für Helmvard (Caddy 2.10+). Das Zertifikat holt und erneuert Caddy selbst.
+# Mit Docker setzt ./start.sh DOMAIN und UPSTREAM; ohne Docker die Domain hier eintragen
+# und Helmvard mit HV_WEB_BIND=127.0.0.1 starten, damit es nur über Caddy erreichbar ist.
 
-bans.example.com {
+{$DOMAIN:helmvard.example.com} {
 	tls {
-		# Hybrid post-quantum key exchange (ML-KEM-768 + X25519), X25519 as fallback for older clients
+		# Hybrider Post-Quanten-Schlüsselaustausch (ML-KEM-768 + X25519), X25519 für ältere Clients
 		curves x25519mlkem768 x25519
 		protocols tls1.3
 	}
 
-	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
 
-	reverse_proxy 127.0.0.1:8080 {
-		# SSE (admin live view, /api/server/events) must not be buffered
+	reverse_proxy {$UPSTREAM:127.0.0.1:8080} {
+		# Live-Ansicht, Chat und /api/server/events sind Server-Sent Events: nicht puffern
 		flush_interval -1
+		header_up X-Forwarded-Proto {scheme}
 	}
 }

@@ -1,0 +1,73 @@
+# Helmvard als dauerhafter Dienst. Werte kommen aus .env (von ./start.sh erzeugt, nie einchecken).
+name: helmvard
+
+services:
+  db:
+    image: mysql:9.7
+    restart: unless-stopped
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MYSQL_DATABASE: helmvard
+      MYSQL_USER: helmvard
+      MYSQL_PASSWORD: ${DB_PASSWORD:?run ./start.sh install first}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?run ./start.sh install first}
+      TZ: ${TIME_ZONE:-Europe/Berlin}
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    # Datenbank ist nur im internen Netz erreichbar, kein Port nach außen
+
+  app:
+    build: .
+    image: helmvard:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      HV_WEB_BIND: 0.0.0.0
+      HV_WEB_PORT: "8080"
+      HV_DB_URL: jdbc:mysql://db:3306/helmvard?useSSL=false&allowPublicKeyRetrieval=true
+      HV_DB_USER: helmvard
+      HV_DB_PASSWORD: ${DB_PASSWORD}
+      HV_DATA_KEY: ${DATA_KEY:?run ./start.sh install first}
+      HV_SERVER_NAME: ${NETWORK_NAME:-Helmvard}
+      HV_TIME_ZONE: ${TIME_ZONE:-Europe/Berlin}
+      HV_SETUP_TOKEN: ${SETUP_TOKEN:-}
+      HV_DISCORD_WEBHOOK: ${DISCORD_WEBHOOK:-}
+      HV_SERVER_TOKEN: ""
+      TZ: ${TIME_ZONE:-Europe/Berlin}
+    volumes:
+      - data:/app/data
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-8080}:8080"
+
+  # Nur mit Domain: HTTPS mit automatischem Zertifikat (./start.sh fragt danach)
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    profiles: ["https"]
+    depends_on:
+      - app
+    environment:
+      DOMAIN: ${DOMAIN:-}
+      UPSTREAM: app:8080
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  db:
+  data:
+  caddy_data:
+  caddy_config:
