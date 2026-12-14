@@ -6,7 +6,7 @@ import java.util.Set;
 /**
  * Was jede Admin-Seite über die Anfrage wissen muss.
  *
- * @param badges Zähler in der Navigation, z. B. offene Einsprüche ("appeals") oder Warnungen ("servers")
+ * @param badges Zähler in der Navigation, z. B. offene Warnungen ("servers")
  */
 public record PageCtx(String serverName, Lang lang, String username, Set<String> perms, Map<String, Integer> badges) {
 

@@ -1,6 +1,5 @@
 package org.backendbridge.adminui;
 
-import org.backendbridge.repo.AppealsRepository;
 import org.backendbridge.repo.ModerationRepository;
 import org.backendbridge.repo.OperationsRepository;
 
@@ -10,7 +9,7 @@ import static org.backendbridge.adminui.AdminUiUtil.*;
 import static org.backendbridge.adminui.Layout.*;
 
 /**
- * Seiten für Einsprüche, Ankündigungen, Bann-Vorlagen, Server-Warnungen, 2FA und die öffentliche Einspruchsseite.
+ * Seiten für Ankündigungen, Bann-Vorlagen, Server-Warnungen und 2FA.
  */
 public final class AdminPagesOps {
 
@@ -57,60 +56,6 @@ public final class AdminPagesOps {
             else sb.append(h).append(" h");
         }
         return sb.toString();
-    }
-
-    // ---------------------------------------------------------------- Einsprüche
-
-    public static String appeals(PageCtx ctx, List<AppealsRepository.Row> rows, boolean publicPageEnabled) {
-        StringBuilder open = new StringBuilder();
-        StringBuilder done = new StringBuilder();
-        for (var a : rows) {
-            String player = "<a class=\"who\" href=\"/admin/player?xuid=" + esc(urlEncode(a.xuid())) + "\"><span class=\"who-name\">"
-                    + esc(a.name()) + "</span><span class=\"who-id mono\">#" + a.banId() + "</span></a>";
-            if ("OPEN".equals(a.status())) {
-                open.append(card(null, null, """
-                    <div class="appeal">
-                      <div class="appeal-head">%s<span class="muted">%s</span></div>
-                      <dl class="facts">
-                        <div><dt>%s</dt><dd>%s</dd></div>
-                        <div><dt>%s</dt><dd>%s</dd></div>
-                        <div><dt>%s</dt><dd>%s</dd></div>
-                      </dl>
-                      <blockquote class="appeal-text">%s</blockquote>
-                      <form class="appeal-actions" method="post" action="/admin/appeals/decide">
-                        <input type="hidden" name="id" value="%d">
-                        <input class="input" name="note" maxlength="1000" placeholder="%s" aria-label="%s">
-                        <button class="btn" type="submit" name="decision" value="reject">%s</button>
-                        <button class="btn btn-primary" type="submit" name="decision" value="accept" data-confirm-button="%s">%s</button>
-                      </form>
-                    </div>
-                    """.formatted(
-                        player, time(a.createdIso(), true),
-                        esc(ctx.t("Bann-Grund", "Ban reason")), esc(a.banReason()),
-                        esc(ctx.t("Gebannt seit", "Banned since")), time(a.banCreatedIso(), false),
-                        esc(ctx.t("Läuft ab", "Expires")), a.banExpiresIso() == null ? esc(ctx.t("Permanent", "Permanent")) : time(a.banExpiresIso(), false),
-                        esc(a.message()),
-                        a.id(),
-                        esc(ctx.t("Begründung für den Spieler (optional)", "Note for the player (optional)")),
-                        esc(ctx.t("Begründung", "Note")),
-                        esc(ctx.t("Ablehnen", "Reject")),
-                        esc(ctx.t("Annehmen und Bann aufheben?", "Accept and revoke the ban?")),
-                        esc(ctx.t("Annehmen, Bann aufheben", "Accept, revoke ban")))));
-            } else {
-                boolean accepted = "ACCEPTED".equals(a.status());
-                done.append("<tr><td>").append(player).append("</td><td><span class=\"tag").append(accepted ? "" : " tag-danger").append("\">")
-                        .append(esc(accepted ? ctx.t("Angenommen", "Accepted") : ctx.t("Abgelehnt", "Rejected"))).append("</span></td><td>")
-                        .append(esc(a.decidedBy())).append("</td><td data-sort=\"").append(esc(a.decidedIso())).append("\">").append(time(a.decidedIso(), false))
-                        .append("</td><td class=\"wrap\">").append(esc(a.note())).append("</td></tr>");
-            }
-        }
-        String body = (open.isEmpty() ? card(null, null, empty(ctx.t("Keine offenen Einsprüche", "No open appeals"))) : open.toString())
-                + table(ctx.lang(), ctx.t("Entschieden", "Decided"), null, null, done.toString(), ctx.t("Noch nichts entschieden", "Nothing decided yet"),
-                ctx.t("Spieler", "Player"), ctx.t("Ergebnis", "Result"), ctx.t("Von", "By"), ctx.t("Am", "On"), ctx.t("Begründung", "Note"));
-        String sub = publicPageEnabled
-                ? esc(ctx.t("Spieler reichen Einsprüche unter ", "Players submit appeals at ")) + "<a class=\"link\" href=\"/appeal\">/appeal</a>" + esc(ctx.t(" ein", ""))
-                : esc(ctx.t("Die öffentliche Einspruchsseite ist abgeschaltet (features.appeals)", "The public appeal page is disabled (features.appeals)"));
-        return page(ctx, "appeals", ctx.t("Einsprüche", "Appeals"), sub, "", body);
     }
 
     // ---------------------------------------------------------------- Ankündigungen
@@ -245,73 +190,5 @@ public final class AdminPagesOps {
                 esc(t(lang, "Anmelden", "Sign in")),
                 esc(t(lang, "Abbrechen", "Cancel")));
         return document(lang, t(lang, "Code eingeben", "Enter code") + " · " + serverName, "is-login", body);
-    }
-
-    // ---------------------------------------------------------------- Öffentliche Einspruchsseite
-
-    /**
-     * @param code    nach erfolgreichem Einreichen: der Abrufcode
-     * @param status  nach Abruf: der Stand
-     */
-    public static String publicAppeal(String serverName, Lang lang, String error, String code, AppealsRepository.Status status, boolean statusNotFound) {
-        StringBuilder main = new StringBuilder();
-        if (code != null) {
-            main.append("""
-                <div class="stack">
-                  <p>%s</p>
-                  <div class="secret"><code class="mono">%s</code><button class="btn" type="button" data-copy="%s">%s</button></div>
-                  <p class="muted">%s</p>
-                </div>
-                """.formatted(
-                    esc(t(lang, "Dein Einspruch ist eingegangen. Mit diesem Code siehst du später, wie entschieden wurde:",
-                            "Your appeal was received. Use this code to see the decision later:")),
-                    esc(code), esc(code), esc(t(lang, "Kopieren", "Copy")),
-                    esc(t(lang, "Bewahre den Code auf. Er wird nicht noch einmal angezeigt.", "Keep the code. It will not be shown again."))));
-        } else if (status != null) {
-            String label = switch (status.status()) {
-                case "ACCEPTED" -> t(lang, "Angenommen: dein Bann ist aufgehoben", "Accepted: your ban has been lifted");
-                case "REJECTED" -> t(lang, "Abgelehnt", "Rejected");
-                default -> t(lang, "Noch offen, das Team prüft deinen Einspruch", "Still open, the team is reviewing your appeal");
-            };
-            main.append("<div class=\"stack\"><p class=\"appeal-status appeal-").append(status.status().toLowerCase()).append("\">").append(esc(label)).append("</p>")
-                    .append(status.note() == null ? "" : "<blockquote class=\"appeal-text\">" + esc(status.note()) + "</blockquote>")
-                    .append("<p class=\"muted\">").append(esc(status.playerName())).append(" · ").append(time(status.createdIso(), false)).append("</p>")
-                    .append("<p><a class=\"link\" href=\"/appeal\">").append(esc(t(lang, "Zurück", "Back"))).append("</a></p></div>");
-        } else {
-            main.append(error == null ? "" : "<p class=\"alert\" role=\"alert\">" + esc(error) + "</p>");
-            main.append("""
-                <form class="stack" method="post" action="/appeal">
-                  %s
-                  %s
-                  <button class="btn btn-primary" type="submit">%s</button>
-                </form>
-                <hr>
-                <form class="stack" method="get" action="/appeal/status">
-                  %s
-                  <button class="btn" type="submit">%s</button>
-                </form>
-                """.formatted(
-                    field(t(lang, "Gamertag oder XUID", "Gamertag or XUID"), "<input class=\"input\" name=\"player\" maxlength=\"64\" autocomplete=\"username\" required>", null),
-                    field(t(lang, "Warum sollte der Bann aufgehoben werden?", "Why should the ban be lifted?"),
-                            "<textarea class=\"input\" name=\"message\" rows=\"6\" minlength=\"20\" maxlength=\"2000\" required></textarea>",
-                            t(lang, "Mindestens 20 Zeichen. Gib keine Passwörter oder Kontaktdaten an.", "At least 20 characters. Do not include passwords or contact details.")),
-                    esc(t(lang, "Einspruch einreichen", "Submit appeal")),
-                    field(t(lang, "Schon eingereicht? Code eingeben", "Already submitted? Enter your code"),
-                            "<input class=\"input mono\" name=\"code\" maxlength=\"14\" placeholder=\"ABCD-EFGH-JKLM\" required>", null),
-                    esc(t(lang, "Stand abrufen", "Check status"))));
-            if (statusNotFound) main.insert(0, "<p class=\"alert\" role=\"alert\">" + esc(t(lang, "Diesen Code gibt es nicht", "This code does not exist")) + "</p>");
-        }
-
-        String body = """
-            <main class="login login-wide">
-              <div class="login-box">
-                <div class="brand brand-lg">%s<span class="brand-text"><span class="brand-name">%s</span><span class="brand-sub">%s</span></span></div>
-                <h1>%s</h1>
-                %s
-              </div>
-            </main>
-            """.formatted(AdminIcons.mark(), esc(serverName), esc(t(lang, "Einspruch gegen einen Bann", "Ban appeal")),
-                esc(t(lang, "Einspruch einlegen", "Appeal a ban")), main);
-        return document(lang, t(lang, "Einspruch", "Appeal") + " · " + serverName, "is-login", body);
     }
 }

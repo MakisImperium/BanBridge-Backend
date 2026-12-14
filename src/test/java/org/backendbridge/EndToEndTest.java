@@ -41,6 +41,7 @@ class EndToEndTest {
     static String lobbyToken;
     static final String ROOT_PW = "root-password-123";
     static final String SHARED = "shared-token";
+    static final String DATA_KEY = java.util.Base64.getEncoder().encodeToString(new byte[32]);
 
     @BeforeAll
     static void boot() throws Exception {
@@ -48,14 +49,14 @@ class EndToEndTest {
                 new AppConfig.Web("127.0.0.1", 0),
                 new AppConfig.DbCfg(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()),
                 new AppConfig.ServerAuthCfg(true, SHARED),
-                new AppConfig.AdminCfg("TestNet", PasswordUtil.hashPbkdf2(ROOT_PW), "[BB] "),
-                new AppConfig.Features("", true, true, 90)
+                new AppConfig.AdminCfg("TestNet", PasswordUtil.hashPbkdf2(ROOT_PW), "[BB] ", false, DATA_KEY),
+                new AppConfig.Features("", 90)
         );
         db = new Db(cfg.db());
         db.migrate();
         db.migrate(); // zweiter Lauf darf nichts tun
 
-        UsersRepository users = new UsersRepository(db);
+        UsersRepository users = new UsersRepository(db, SecretBox.fromBase64(DATA_KEY));
         users.ensureRootExists(cfg.admin().rootPasswordHash());
 
         ServerAuth serverAuth = new ServerAuth(cfg.serverAuth(), db);
@@ -78,9 +79,9 @@ class EndToEndTest {
         ModerationRepository mod = new ModerationRepository(db, commands, audit);
         AdminRepository admin = new AdminRepository(db, cfg.admin().serverName(), cfg.admin().broadcastPrefix(), users, metrics, mod);
         OperationsRepository o = new OperationsRepository(db, admin, audit);
-        HttpApiServer s = new HttpApiServer(cfg, db, serverAuth, new AdminAuth(db),
+        HttpApiServer s = new HttpApiServer(cfg, db, serverAuth, new AdminAuth(db, SecretBox.fromBase64(cfg.admin().dataKey()), cfg.admin().require2fa()),
                 new StatsRepository(db), new BansRepository(db, 500), metrics, new PresenceRepository(db),
-                commands, servers, admin, mod, new AppealsRepository(db, admin, audit), o, users);
+                commands, servers, admin, mod, o, users);
         if (moderation == null) {
             moderation = mod;
             ops = o;
@@ -141,7 +142,7 @@ class EndToEndTest {
     void everyAdminPageRendersWithSecurityHeaders() throws Exception {
         HttpClient c = loggedInRoot();
         for (String p : new String[]{"/admin/players", "/admin/bans", "/admin/stats", "/admin/users", "/admin/roles",
-                "/admin/audit", "/admin/account", "/admin/servers", "/admin/player?xuid=nobody", "/admin/appeals", "/admin/broadcasts"}) {
+                "/admin/audit", "/admin/account", "/admin/servers", "/admin/player?xuid=nobody", "/admin/broadcasts"}) {
             HttpResponse<String> r = get(c, p);
             assertEquals(200, r.statusCode(), p);
             assertTrue(r.body().contains("/admin/assets/app.css?v="), p);
@@ -274,9 +275,9 @@ class EndToEndTest {
         HttpClient c = loggedInRoot();
         AppConfig cfg = new AppConfig(new AppConfig.Web("127.0.0.1", 0),
                 new AppConfig.DbCfg(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()),
-                new AppConfig.ServerAuthCfg(true, SHARED), new AppConfig.AdminCfg("TestNet", "", ""), AppConfig.Features.DEFAULTS);
+                new AppConfig.ServerAuthCfg(true, SHARED), new AppConfig.AdminCfg("TestNet", "", "", false, DATA_KEY), AppConfig.Features.DEFAULTS);
         ServerAuth sa = new ServerAuth(cfg.serverAuth(), db);
-        HttpApiServer second = start(cfg, sa, new ServersRepository(db, sa), new UsersRepository(db));
+        HttpApiServer second = start(cfg, sa, new ServersRepository(db, sa), usersRepo);
         try {
             String oldBase = base;
             base = "http://127.0.0.1:" + second.port();
@@ -406,33 +407,6 @@ class EndToEndTest {
     }
 
     @Test
-    void appealFlowFromPublicPageToUnban() throws Exception {
-        presence("lobby", lobbyToken, "appealer", "Appealer", "10.4.4.4", "dev-a");
-        HttpClient admin = loggedInRoot();
-        post(admin, "/admin/player/ban", "xuid=appealer&reason=Verdacht");
-
-        HttpClient player = browser();
-        HttpResponse<String> tooShort = post(player, "/appeal", "player=Appealer&message=kurz");
-        assertEquals(400, tooShort.statusCode());
-        HttpResponse<String> ok = post(player, "/appeal", "player=appealer&message=" + "Ich+habe+nicht+gecheatet,+das+war+ein+Lag.");
-        assertEquals(200, ok.statusCode());
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").matcher(ok.body());
-        assertTrue(m.find(), "code shown");
-        String code = m.group();
-        assertEquals(400, post(player, "/appeal", "player=Appealer&message=Noch+ein+zweiter+Einspruch+bitte.").statusCode(), "only one open appeal");
-
-        String list = get(admin, "/admin/appeals").body();
-        assertTrue(list.contains("das war ein Lag"));
-        long id = count("SELECT a.id FROM ban_appeals a JOIN bans b ON b.ban_id=a.ban_id WHERE b.xuid='appealer'");
-        post(admin, "/admin/appeals/decide", "id=" + id + "&decision=accept&note=Okay");
-        assertEquals(0, count("SELECT COUNT(*) FROM bans WHERE xuid='appealer' AND revoked_at IS NULL"));
-
-        String status = get(player, "/appeal/status?code=" + code).body();
-        assertTrue(status.contains("aufgehoben") && status.contains("Okay"));
-        assertEquals(404, get(player, "/appeal/status?code=AAAA-BBBB-CCCC").statusCode());
-    }
-
-    @Test
     void scheduledBroadcastsRunAndRepeat() throws Exception {
         HttpClient admin = loggedInRoot();
         post(admin, "/admin/broadcasts/create", "target=city&message=Event+um+20+Uhr&startIso=2020-01-01T00:00:00Z&interval=60");
@@ -480,6 +454,7 @@ class EndToEndTest {
         assertEquals(400, post(u, "/admin/account/2fa/confirm", "code=000000").statusCode());
         post(u, "/admin/account/2fa/confirm", "code=" + Totp.code(Totp.unbase32(secret), java.time.Instant.now().getEpochSecond() / 30));
         assertNotNull(usersRepo.totpSecret("tfa-user"));
+        assertEquals(1, count("SELECT COUNT(*) FROM web_users WHERE username='tfa-user' AND totp_secret LIKE 'gcm1$%'"), "secret is encrypted at rest");
 
         HttpClient fresh = browser();
         assertEquals("/admin/login/2fa", post(fresh, "/admin/login", "username=tfa-user&password=tfa-password-1").headers().firstValue("Location").orElse(""));
@@ -491,16 +466,110 @@ class EndToEndTest {
     }
 
     @Test
-    void publicApiShowsNoPersonalIdentifiers() throws Exception {
-        presence("lobby", lobbyToken, "public-1", "PublicPlayer", "10.6.6.6", "dev-p");
-        HttpClient admin = loggedInRoot();
-        post(admin, "/admin/player/ban", "xuid=public-1&reason=Test&withIdentifiers=1");
-        HttpResponse<String> bans = get(browser(), "/api/public/bans");
-        assertEquals(200, bans.statusCode());
-        assertEquals("*", bans.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
-        assertTrue(bans.body().contains("PublicPlayer"));
-        assertFalse(bans.body().contains("public-1") || bans.body().contains("10.6.6.6") || bans.body().contains("dev-p"));
-        assertTrue(get(browser(), "/api/public/leaderboard?by=kills&limit=5").body().contains("\"by\":\"kills\""));
+    void mandatoryTwoFactorLocksPanelUntilSetUp() throws Exception {
+        HttpClient root = loggedInRoot();
+        assertEquals(302, post(root, "/admin/users/create", "username=must-tfa&password=Kaffee-Mond-Treppe-42&roleId=" + roleId("admin")).statusCode());
+        AppConfig cfg = new AppConfig(new AppConfig.Web("127.0.0.1", 0),
+                new AppConfig.DbCfg(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()),
+                new AppConfig.ServerAuthCfg(true, SHARED), new AppConfig.AdminCfg("TestNet", "", "", true, DATA_KEY), AppConfig.Features.DEFAULTS);
+        ServerAuth sa = new ServerAuth(cfg.serverAuth(), db);
+        HttpApiServer strict = start(cfg, sa, new ServersRepository(db, sa), usersRepo);
+        String oldBase = base;
+        base = "http://127.0.0.1:" + strict.port();
+        try {
+            HttpClient u = browser();
+            assertEquals("/admin/players", post(u, "/admin/login", "username=must-tfa&password=Kaffee-Mond-Treppe-42").headers().firstValue("Location").orElse(""));
+            HttpResponse<String> blocked = get(u, "/admin/players");
+            assertEquals(302, blocked.statusCode());
+            assertTrue(blocked.headers().firstValue("Location").orElse("").startsWith("/admin/account"));
+            assertEquals(403, get(u, "/admin/api/live/players").statusCode());
+            assertEquals(200, get(u, "/admin/account").statusCode());
+
+            assertEquals(200, post(u, "/admin/account/2fa/start", "").statusCode());
+            String secret = usersRepo.totpPending("must-tfa");
+            post(u, "/admin/account/2fa/confirm", "code=" + Totp.code(Totp.unbase32(secret), java.time.Instant.now().getEpochSecond() / 30));
+            assertEquals(200, get(u, "/admin/players").statusCode());
+            assertEquals(400, post(u, "/admin/account/2fa/disable", "code=000000").statusCode(), "cannot be turned off");
+        } finally {
+            base = oldBase;
+            strict.stop();
+        }
+    }
+
+    @Test
+    void wrongTwoFactorCodesLockTheAccountAcrossLogins() throws Exception {
+        HttpClient root = loggedInRoot();
+        post(root, "/admin/users/create", "username=guess-me&password=Kaffee-Mond-Treppe-42&roleId=" + roleId("admin"));
+        HttpClient u = browser();
+        post(u, "/admin/login", "username=guess-me&password=Kaffee-Mond-Treppe-42");
+        post(u, "/admin/account/2fa/start", "");
+        String secret = usersRepo.totpPending("guess-me");
+        post(u, "/admin/account/2fa/confirm", "code=" + Totp.code(Totp.unbase32(secret), java.time.Instant.now().getEpochSecond() / 30));
+
+        // Eigene Instanz: Fehlversuche zählen auch je IP und würden sonst andere Tests sperren
+        AppConfig cfg = new AppConfig(new AppConfig.Web("127.0.0.1", 0),
+                new AppConfig.DbCfg(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()),
+                new AppConfig.ServerAuthCfg(true, SHARED), new AppConfig.AdminCfg("TestNet", "", "", false, DATA_KEY), AppConfig.Features.DEFAULTS);
+        ServerAuth sa = new ServerAuth(cfg.serverAuth(), db);
+        HttpApiServer other = start(cfg, sa, new ServersRepository(db, sa), usersRepo);
+        String oldBase = base;
+        base = "http://127.0.0.1:" + other.port();
+        try {
+            HttpClient a = browser();
+            String loc = "";
+            for (int round = 0; round < 3 && !loc.contains("throttled"); round++) {
+                loc = post(a, "/admin/login", "username=guess-me&password=Kaffee-Mond-Treppe-42").headers().firstValue("Location").orElse("");
+                for (int i = 0; i < 5 && loc.equals("/admin/login/2fa"); i++) post(a, "/admin/login/2fa", "code=000000");
+            }
+            assertEquals("/admin/login?err=throttled", loc, "re-entering the password does not reset code guessing");
+
+            HttpClient legit = browser();
+            assertEquals("/admin/login?err=throttled",
+                    post(legit, "/admin/login", "username=guess-me&password=Kaffee-Mond-Treppe-42").headers().firstValue("Location").orElse(""));
+        } finally {
+            base = oldBase;
+            other.stop();
+        }
+    }
+
+    @Test
+    void weakPasswordsAreRejected() throws Exception {
+        HttpClient root = loggedInRoot();
+        post(root, "/admin/users/create", "username=weak1&password=short-pw&roleId=" + roleId("supporter"));
+        post(root, "/admin/users/create", "username=weak2&password=weak2-is-my-name&roleId=" + roleId("supporter"));
+        assertEquals(0, count("SELECT COUNT(*) FROM web_users WHERE username IN ('weak1','weak2')"));
+    }
+
+    @Test
+    void invalidServerTokensAreThrottled() throws Exception {
+        // Eigene Instanz: die Sperre gilt je IP und würde sonst die anderen Tests treffen
+        AppConfig cfg = new AppConfig(new AppConfig.Web("127.0.0.1", 0),
+                new AppConfig.DbCfg(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()),
+                new AppConfig.ServerAuthCfg(true, SHARED), new AppConfig.AdminCfg("TestNet", "", "", false, DATA_KEY), AppConfig.Features.DEFAULTS);
+        ServerAuth sa = new ServerAuth(cfg.serverAuth(), db);
+        HttpApiServer other = start(cfg, sa, new ServersRepository(db, sa), usersRepo);
+        String oldBase = base;
+        base = "http://127.0.0.1:" + other.port();
+        try {
+            int last = 0;
+            for (int i = 0; i < 31; i++) last = api("GET", "/api/server/bans/changes?serverKey=lobby&since=0", "wrong-token-" + i, null).statusCode();
+            assertEquals(429, last);
+            assertEquals(429, api("GET", "/api/server/bans/changes?serverKey=lobby&since=0", lobbyToken, null).statusCode(), "blocked per IP");
+        } finally {
+            base = oldBase;
+            other.stop();
+        }
+    }
+
+    @Test
+    void noPublicPagesExist() throws Exception {
+        // Nur fürs Team: frühere öffentliche Pfade landen ohne Login beim Panel-Login
+        for (String path : new String[]{"/appeal", "/appeal/status?code=AAAA-BBBB-CCCC", "/api/public/bans", "/api/public/leaderboard"}) {
+            HttpResponse<String> r = get(browser(), path);
+            assertEquals(302, r.statusCode(), path);
+            assertEquals("/admin/players", r.headers().firstValue("Location").orElse(""), path);
+        }
+        assertEquals(0, count("SELECT COUNT(*) FROM web_permissions WHERE perm_key='bans.appeals'"));
     }
 
     @Test

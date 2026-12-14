@@ -78,10 +78,10 @@ public final class AdminPagesAuth {
                         field(ctx.t("Aktuelles Passwort", "Current password"),
                                 "<input class=\"input\" type=\"password\" name=\"currentPassword\" autocomplete=\"current-password\" required>", null),
                         field(ctx.t("Neues Passwort", "New password"),
-                                "<input class=\"input\" type=\"password\" name=\"newPassword\" minlength=\"8\" autocomplete=\"new-password\" required>",
+                                "<input class=\"input\" type=\"password\" name=\"newPassword\" minlength=\"12\" autocomplete=\"new-password\" required>",
                                 ctx.t("Mindestens 8 Zeichen", "At least 8 characters")),
                         field(ctx.t("Neues Passwort wiederholen", "Repeat new password"),
-                                "<input class=\"input\" type=\"password\" name=\"newPassword2\" minlength=\"8\" autocomplete=\"new-password\" required>", null),
+                                "<input class=\"input\" type=\"password\" name=\"newPassword2\" minlength=\"12\" autocomplete=\"new-password\" required>", null),
                         esc(ctx.t("Passwort ändern", "Change password"))))
                 + twoFactorHtml
                 + "</div><div class=\"split-side\">"
@@ -118,7 +118,7 @@ public final class AdminPagesAuth {
                 </form>
                 """.formatted(
                 field(ctx.t("Benutzername", "Username"), "<input class=\"input\" name=\"username\" maxlength=\"64\" autocomplete=\"off\" required>", null),
-                field(ctx.t("Passwort", "Password"), "<input class=\"input\" type=\"password\" name=\"password\" minlength=\"8\" autocomplete=\"new-password\" required>",
+                field(ctx.t("Passwort", "Password"), "<input class=\"input\" type=\"password\" name=\"password\" minlength=\"12\" autocomplete=\"new-password\" required>",
                         ctx.t("Mindestens 8 Zeichen", "At least 8 characters")),
                 field(ctx.t("Rolle", "Role"), "<select class=\"input\" name=\"roleId\" required>" + roleOpts + "</select>", null),
                 esc(ctx.t("Benutzer anlegen", "Create user"))))
@@ -140,7 +140,7 @@ public final class AdminPagesAuth {
                 esc(ctx.t("Rolle setzen", "Set role")),
                 esc(ctx.t("Passwort zurücksetzen? Der Benutzer wird überall abgemeldet.", "Reset password? The user is signed out everywhere.")),
                 field(ctx.t("Benutzer", "User"), "<select class=\"input\" name=\"username\" required>" + userOpts + "</select>", null),
-                field(ctx.t("Neues Passwort", "New password"), "<input class=\"input\" type=\"password\" name=\"password\" minlength=\"8\" autocomplete=\"new-password\" required>", null),
+                field(ctx.t("Neues Passwort", "New password"), "<input class=\"input\" type=\"password\" name=\"password\" minlength=\"12\" autocomplete=\"new-password\" required>", null),
                 esc(ctx.t("Passwort zurücksetzen", "Reset password"))));
 
         String table = table(ctx.lang(), ctx.t("Web-Benutzer", "Web users"), null, null, rows.toString(), ctx.t("Keine Benutzer", "No users"),

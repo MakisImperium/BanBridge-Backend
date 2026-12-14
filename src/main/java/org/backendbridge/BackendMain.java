@@ -39,8 +39,14 @@ public final class BackendMain {
         ServerAuth serverAuth = new ServerAuth(cfg.serverAuth(), db);
         ServersRepository serversRepo = new ServersRepository(db, serverAuth);
 
-        UsersRepository usersRepo = new UsersRepository(db);
+        SecretBox box = SecretBox.fromBase64(cfg.admin().dataKey());
+        if (!box.enabled()) {
+            System.out.println("[BackendBridgeService] WARNING: no dataKey set, 2FA secrets are stored unencrypted (set BB_DATA_KEY).");
+        }
+        UsersRepository usersRepo = new UsersRepository(db, box);
         usersRepo.ensureRootExists(cfg.admin().rootPasswordHash());
+        int sealed = usersRepo.sealLegacyTotpSecrets();
+        if (sealed > 0) System.out.println("[BackendBridgeService] Encrypted 2FA secrets of " + sealed + " user(s).");
 
         MetricsRepository metricsRepo = new MetricsRepository(db);
         StatsRepository statsRepo = new StatsRepository(db);
@@ -53,7 +59,7 @@ public final class BackendMain {
         AuditRepository audit = new AuditRepository(db);
         ModerationRepository moderation = new ModerationRepository(db, commandsRepo, audit);
 
-        AdminAuth adminAuth = new AdminAuth(db);
+        AdminAuth adminAuth = new AdminAuth(db, box, cfg.admin().require2fa());
         AdminRepository adminRepo = new AdminRepository(
                 db,
                 cfg.admin().serverName(),
@@ -62,7 +68,6 @@ public final class BackendMain {
                 metricsRepo,
                 moderation
         );
-        AppealsRepository appeals = new AppealsRepository(db, adminRepo, audit);
         OperationsRepository ops = new OperationsRepository(db, adminRepo, audit);
 
         HttpApiServer http = new HttpApiServer(
@@ -78,7 +83,6 @@ public final class BackendMain {
                 serversRepo,
                 adminRepo,
                 moderation,
-                appeals,
                 ops,
                 usersRepo
         );

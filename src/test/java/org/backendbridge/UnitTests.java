@@ -33,6 +33,38 @@ class UnitTests {
         assertNotEquals(hash, PasswordUtil.hashPbkdf2("correct horse"), "salt must differ");
     }
 
+    @Test
+    void oldHashesNeedRehashNewOnesDoNot() {
+        assertFalse(PasswordUtil.needsRehash(PasswordUtil.hashPbkdf2("correct horse battery")));
+        assertTrue(PasswordUtil.needsRehash("pbkdf2$120000$AAAA$AAAA"));
+        assertFalse(PasswordUtil.needsRehash("garbage"));
+    }
+
+    @Test
+    void newPasswordRulesRejectWeakOnes() {
+        assertThrows(IllegalArgumentException.class, () -> PasswordUtil.checkNewPassword("lea", "short-pw"));
+        assertThrows(IllegalArgumentException.class, () -> PasswordUtil.checkNewPassword("lea.mod", "LEA.MOD-password"));
+        assertThrows(IllegalArgumentException.class, () -> PasswordUtil.checkNewPassword("lea", "000000000000"));
+        assertThrows(IllegalArgumentException.class, () -> PasswordUtil.checkNewPassword("lea", "abababababab"));
+        assertDoesNotThrow(() -> PasswordUtil.checkNewPassword("lea", "Kaffee-Mond-Treppe-42"));
+    }
+
+    // ---------------------------------------------------------------- Verschlüsselung
+
+    @Test
+    void secretBoxEncryptsAndBindsToContext() {
+        SecretBox box = SecretBox.fromBase64(java.util.Base64.getEncoder().encodeToString(new byte[32]));
+        String sealed = box.seal("JBSWY3DPEHPK3PXP", "lea");
+        assertTrue(sealed.startsWith(SecretBox.PREFIX));
+        assertNotEquals(sealed, box.seal("JBSWY3DPEHPK3PXP", "lea"), "random IV");
+        assertEquals("JBSWY3DPEHPK3PXP", box.open(sealed, "lea"));
+        assertThrows(IllegalStateException.class, () -> box.open(sealed, "jonas"), "copied to another user");
+        assertEquals("legacy-plain", box.open("legacy-plain", "lea"));
+        assertThrows(IllegalStateException.class, () -> SecretBox.NONE.open(sealed, "lea"));
+        assertThrows(IllegalStateException.class, () -> SecretBox.fromBase64("dG9vLXNob3J0"));
+        assertEquals("plain", SecretBox.NONE.seal("plain", "lea"));
+    }
+
     // ---------------------------------------------------------------- Server-Tokens
 
     private static ServerAuth auth(String shared) {
@@ -210,6 +242,8 @@ class UnitTests {
         Map<String, String> env = Map.of("BB_DB_URL", "jdbc:x");
         AppConfig cfg = AppConfig.load(Path.of("does-not-exist.yml"), env);
         assertEquals(AppConfig.Features.DEFAULTS, cfg.features());
+        assertTrue(AppConfig.load(Path.of("does-not-exist.yml"), Map.of("BB_DB_URL", "jdbc:x", "BB_REQUIRE_2FA", "false"))
+                .admin().require2fa(), "2FA cannot be switched off");
         assertThrows(IllegalStateException.class, () -> AppConfig.load(Path.of("does-not-exist.yml"),
                 Map.of("BB_DB_URL", "jdbc:x", "BB_DISCORD_WEBHOOK", "https://evil.example/hook")));
         assertThrows(IllegalStateException.class, () -> AppConfig.load(Path.of("does-not-exist.yml"),
@@ -222,6 +256,9 @@ class UnitTests {
     void backParameterOnlyAllowsLocalPaths() {
         assertEquals("/admin/bans", HttpApiServer.safeBack("/admin/bans"));
         assertEquals("/admin/players", HttpApiServer.safeBack("https://evil.example"));
+        assertEquals("/admin/players", HttpApiServer.safeBack("/\t/evil.example"));
+        assertEquals("/admin/players", HttpApiServer.safeBack("/\n/evil.example"));
+        assertEquals("/admin/players", HttpApiServer.safeBack("/x\\..\\evil.example"));
         assertEquals("/admin/players", HttpApiServer.safeBack("//evil.example"));
         assertEquals("/admin/players", HttpApiServer.safeBack("/\\evil.example"));
         assertEquals("/admin/players", HttpApiServer.safeBack(null));
@@ -234,6 +271,16 @@ class UnitTests {
         assertEquals("hello world", f.get("b"));
         assertEquals("ä", f.get("c"));
         assertEquals("", f.get("empty"));
+    }
+
+    @Test
+    void forwardedForIsTrustedOnlyFromLocalProxy() throws Exception {
+        var local = java.net.InetAddress.getByName("127.0.0.1");
+        var remote = java.net.InetAddress.getByName("203.0.113.9");
+        assertEquals("198.51.100.7", AdminAuth.clientIp(local, "1.2.3.4, 198.51.100.7"));
+        assertEquals("203.0.113.9", AdminAuth.clientIp(remote, "198.51.100.7"));
+        assertEquals("127.0.0.1", AdminAuth.clientIp(local, null));
+        assertEquals("unknown", AdminAuth.clientIp(null, "1.2.3.4"));
     }
 
     @Test

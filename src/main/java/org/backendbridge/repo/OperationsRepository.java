@@ -2,7 +2,6 @@ package org.backendbridge.repo;
 
 import org.backendbridge.Db;
 import org.backendbridge.Discord;
-import org.backendbridge.Json;
 import org.backendbridge.LiveBus;
 import org.backendbridge.adminui.AdminUiUtil;
 
@@ -12,9 +11,7 @@ import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Betrieb: Server-Warnungen, geplante Ankündigungen, Löschfristen und die öffentliche API.
@@ -225,57 +222,5 @@ public final class OperationsRepository {
                 ps.executeUpdate();
             }
         }
-    }
-
-    // ---------------------------------------------------------------- Öffentliche API
-
-    /** Aktive Bans ohne XUID, IP oder Gerät: nur was auf einer Webseite stehen darf. */
-    public String publicBansJson() throws Exception {
-        List<Map<String, Object>> bans = new ArrayList<>();
-        try (Connection c = db.getConnection();
-             PreparedStatement ps = c.prepareStatement(
-                     "SELECT p.last_name, b.reason, b.created_at, b.expires_at FROM bans b JOIN players p ON p.xuid=b.xuid " +
-                             "WHERE b.revoked_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > CURRENT_TIMESTAMP(3)) " +
-                             "ORDER BY b.created_at DESC LIMIT 200");
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("player", rs.getString(1));
-                m.put("reason", rs.getString(2));
-                m.put("since", AdminUiUtil.toIso(rs.getTimestamp(3)));
-                m.put("until", AdminUiUtil.toIsoNullable(rs.getTimestamp(4)));
-                bans.add(m);
-            }
-        }
-        return Json.write(Map.of("bans", bans));
-    }
-
-    /** {@code by}: playtime, kills oder deaths. */
-    public String leaderboardJson(String by, int limit) throws Exception {
-        String col = switch (by == null ? "" : by) {
-            case "kills" -> "kills";
-            case "deaths" -> "deaths";
-            default -> "playtime_seconds";
-        };
-        int lim = Math.max(1, Math.min(limit, 100));
-        List<Map<String, Object>> rows = new ArrayList<>();
-        try (Connection c = db.getConnection();
-             PreparedStatement ps = c.prepareStatement(
-                     "SELECT p.last_name, s." + col + " FROM player_stats s JOIN players p ON p.xuid=s.xuid " +
-                             "WHERE p.last_name IS NOT NULL AND p.last_name <> 'Unknown' ORDER BY s." + col + " DESC LIMIT " + lim);
-             ResultSet rs = ps.executeQuery()) {
-            int rank = 1;
-            while (rs.next()) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("rank", rank++);
-                m.put("player", rs.getString(1));
-                m.put("value", rs.getLong(2));
-                rows.add(m);
-            }
-        }
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("by", "playtime_seconds".equals(col) ? "playtime" : col);
-        out.put("entries", rows);
-        return Json.write(out);
     }
 }

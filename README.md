@@ -6,7 +6,7 @@ Central ban management, player stats and live presence for a network of Minecraf
 - Admins work in a web panel: players, bans, server performance, users, roles, game servers and an audit log.
 - Changes reach game servers instantly over a push channel; polling keeps working as a fallback.
 - Moderation beyond bans: warnings, mutes, notes, ban templates with escalation, alt-account detection, a timeline per player.
-- Players can appeal bans on a public page; the team decides in the panel.
+- Team only: there are no public pages. Everything except the game-server API requires an admin login.
 - Operations: server alerts (low TPS, server silent), scheduled announcements, restart and ban reload per server, Discord webhook, 2FA for admins.
 
 ## Requirements
@@ -54,9 +54,8 @@ Console commands: `stop`, `resetroot <newPassword>`.
 | `BB_SERVER_NAME` | `admin.serverName` | `MyServer` |
 | `BB_ROOT_PASSWORD_HASH` | `admin.rootPasswordHash` | empty: random password on first start |
 | `BB_BROADCAST_PREFIX` | `admin.broadcastPrefix` | `§8[§bBackendBridge§8] §r` |
+| `BB_DATA_KEY` | `admin.dataKey` | empty: 2FA secrets stored unencrypted; set to `openssl rand -base64 32` |
 | `BB_DISCORD_WEBHOOK` | `features.discordWebhookUrl` | empty: no Discord messages |
-| `BB_PUBLIC_API` | `features.publicApi` | `false` |
-| `BB_APPEALS` | `features.appeals` | `true` |
 | `BB_IP_RETENTION_DAYS` | `features.ipRetentionDays` | `90` |
 
 Generate a password hash: `java -cp target/BackendBridge-1.0-SNAPSHOT.jar org.backendbridge.PrintPasswordHash <password>`.
@@ -116,13 +115,6 @@ Commands from `commands/poll` (`payloadJson` is a JSON string). Acknowledge each
 A player whose IP or device matches an active ban target should be refused as well (alt-account bans).
 On start, a plugin loads `mutes/active` once and then follows the `mutes` push event.
 
-## Public endpoints
-
-Without login, each one can be switched off:
-
-- `/appeal` (`features.appeals`): banned players appeal with their gamertag or XUID and get a code to check the decision at `/appeal/status?code=…`. At most 5 appeals per IP and hour, one open appeal per ban.
-- `/api/public/bans` and `/api/public/leaderboard?by=playtime|kills|deaths&limit=10` (`features.publicApi`): JSON for your website, with CORS. Contains player names only, never XUID, IP or device.
-
 ## Admin panel
 
 Open `http://<host>:8080/admin/`. Pages appear in the navigation only with the matching permission.
@@ -141,7 +133,6 @@ Open `http://<host>:8080/admin/`. Pages appear in the navigation only with the m
 | Alt accounts, ban IP/device and alts | `players.alts` |
 | Warn, mute, notes | `players.moderate` |
 | Ban templates | `bans.templates` |
-| Decide appeals (accepting also needs `bans.unban`) | `bans.appeals` |
 | Announcements | `broadcasts.manage` |
 
 Ban templates hold a reason and duration steps in hours, e.g. `24, 168, 0`: the first ban with this template lasts 24 h, the second 7 days, every further one is permanent.
@@ -151,16 +142,23 @@ Server alerts open when a server has not reported for 2 minutes (only servers ac
 Security in short:
 
 - Sessions are stored in the database (only the SHA-256 of the cookie), survive restarts and expire after 12 hours. A password reset signs the user out everywhere.
-- Login is throttled: 5 failures per IP and user, 20 per IP, within 15 minutes.
+- Login is throttled: 5 failures per IP and user, 20 per IP, within 15 minutes. Invalid server tokens: 30 per IP within 15 minutes, then `429`.
+- Passwords: PBKDF2-HMAC-SHA256 with 600,000 iterations; older hashes are upgraded on the next login. New passwords need 12+ characters, must not contain the username and must not be on a list of common passwords.
+- 2FA is mandatory and cannot be switched off: until it is set up, an admin (including `root`) only sees the account page, and every permission, page, action and live API stays locked. 2FA secrets are encrypted with AES-256-GCM when `dataKey` is set; existing plaintext secrets are encrypted on startup. Keep the key safe, losing it means every admin has to set up 2FA again (`reset2fa <user>`).
+- A Discord message is sent when an admin signs in from a different IP than last time.
 - Cookies are `HttpOnly` and `SameSite=Lax`, plus `Secure` when the request came over HTTPS (directly or `X-Forwarded-Proto: https`).
 - Form posts from other sites are rejected (`Sec-Fetch-Site` / `Origin`). Logout is a POST.
 - Strict Content Security Policy: no inline scripts or styles, no external resources.
 - `root` can only be reset from the console, not from the panel.
-- Optional 2FA per admin (TOTP, any authenticator app) under *Account*. Lost phone: console command `reset2fa <user>`.
+- 2FA per admin (TOTP, any authenticator app) under *Account*. Lost phone: console command `reset2fa <user>`.
 - IP and device id of players inactive for `ipRetentionDays` are deleted automatically, as are IP/device targets of old bans.
 - The database connection always runs in UTC, so ban end times do not shift with the server's time zone.
 
-Run it behind a TLS-terminating reverse proxy in production.
+Run it behind a TLS-terminating reverse proxy in production. [`deploy/Caddyfile`](deploy/Caddyfile) is a ready-made config: automatic certificates, TLS 1.3 only, and hybrid post-quantum key exchange (`X25519MLKEM768`, ML-KEM per FIPS 203) with plain X25519 as fallback. Bind the backend to `127.0.0.1` (`BB_WEB_BIND`) so it is reachable only through the proxy. `X-Forwarded-For` is honored only when the direct peer is loopback, so login throttling keeps working per client behind a local proxy and cannot be bypassed from outside.
+
+Dependabot (`.github/dependabot.yml`) proposes dependency updates weekly, CodeQL (`.github/workflows/codeql.yml`) scans every push.
+
+Everything else (password hashes, session and server tokens, TOTP) uses symmetric primitives and hashes, which are not meaningfully weakened by quantum computers.
 
 ## Development
 
@@ -168,7 +166,7 @@ Run it behind a TLS-terminating reverse proxy in production.
 ./mvnw test
 ```
 
-`UnitTests` run without a database. `EndToEndTest` starts MySQL 9.7 in Docker (Testcontainers) and covers migration, login with 2FA, permissions, bans with templates and alts, mutes, appeals, alerts, announcements, tokens and the push channel. Without Docker it is skipped.
+`UnitTests` run without a database. `EndToEndTest` starts MySQL 9.7 in Docker (Testcontainers) and covers migration, login with 2FA, permissions, bans with templates and alts, mutes, alerts, announcements, tokens and the push channel. Without Docker it is skipped.
 
 Layout:
 

@@ -22,18 +22,21 @@ public record AppConfig(
     public record Web(String bind, int port) {}
     public record DbCfg(String jdbcUrl, String username, String password) {}
     public record ServerAuthCfg(boolean enabled, String token) {}
-    public record AdminCfg(String serverName, String rootPasswordHash, String broadcastPrefix) {}
+    /**
+     * @param require2fa Admins ohne 2FA kommen nur auf ihre Kontoseite. Aus der Konfiguration immer true;
+     *                   false gibt es nur für Tests, die nicht jeden Benutzer mit 2FA einrichten wollen
+     * @param dataKey    Base64 von 32 Zufallsbytes; verschlüsselt TOTP-Geheimnisse in der DB (leer = Klartext)
+     */
+    public record AdminCfg(String serverName, String rootPasswordHash, String broadcastPrefix, boolean require2fa, String dataKey) {}
 
     /**
      * Zusatzfunktionen.
      *
      * @param discordWebhookUrl leer = keine Discord-Meldungen
-     * @param publicApi         öffentliche Ban-Liste und Bestenliste unter /api/public
-     * @param appeals           öffentliche Einspruchsseite unter /appeal
      * @param ipRetentionDays   IP und Geräte-ID inaktiver Spieler werden danach gelöscht (Datenschutz)
      */
-    public record Features(String discordWebhookUrl, boolean publicApi, boolean appeals, int ipRetentionDays) {
-        public static final Features DEFAULTS = new Features("", false, true, 90);
+    public record Features(String discordWebhookUrl, int ipRetentionDays) {
+        public static final Features DEFAULTS = new Features("", 90);
     }
 
     /** Unterstützte Umgebungsvariablen, Reihenfolge wie in der YAML-Datei. */
@@ -42,7 +45,8 @@ public record AppConfig(
             "BB_DB_URL", "BB_DB_USER", "BB_DB_PASSWORD",
             "BB_SERVER_AUTH_ENABLED", "BB_SERVER_TOKEN",
             "BB_SERVER_NAME", "BB_ROOT_PASSWORD_HASH", "BB_BROADCAST_PREFIX",
-            "BB_DISCORD_WEBHOOK", "BB_PUBLIC_API", "BB_APPEALS", "BB_IP_RETENTION_DAYS"
+            "BB_DATA_KEY",
+            "BB_DISCORD_WEBHOOK", "BB_IP_RETENTION_DAYS"
     };
 
     private static final String DEFAULT_PREFIX = "§8[§bBackendBridge§8] §r";
@@ -89,8 +93,8 @@ public record AppConfig(
             # never have to live in this file:
             #   BB_WEB_BIND, BB_WEB_PORT, BB_DB_URL, BB_DB_USER, BB_DB_PASSWORD,
             #   BB_SERVER_AUTH_ENABLED, BB_SERVER_TOKEN, BB_SERVER_NAME,
-            #   BB_ROOT_PASSWORD_HASH, BB_BROADCAST_PREFIX, BB_DISCORD_WEBHOOK,
-            #   BB_PUBLIC_API, BB_APPEALS, BB_IP_RETENTION_DAYS
+            #   BB_ROOT_PASSWORD_HASH, BB_BROADCAST_PREFIX, BB_DATA_KEY,
+            #   BB_DISCORD_WEBHOOK, BB_IP_RETENTION_DAYS
 
             web:
               bind: "0.0.0.0"
@@ -112,14 +116,14 @@ public record AppConfig(
               rootPasswordHash: ""
               # Prefix added automatically to BROADCAST messages
               broadcastPrefix: "§8[§bBackendBridge§8] §r"
+              # Encrypts 2FA secrets in the database. Base64 of 32 random bytes,
+              # e.g. `openssl rand -base64 32`. Better set via BB_DATA_KEY. Keep it safe:
+              # losing it means every admin has to set up 2FA again (console: reset2fa <user>).
+              dataKey: ""
 
             features:
-              # Discord webhook for bans, appeals and server alerts (empty = off)
+              # Discord webhook for bans and server alerts (empty = off)
               discordWebhookUrl: ""
-              # Public ban list and leaderboard under /api/public (for your website)
-              publicApi: false
-              # Public ban appeal page under /appeal
-              appeals: true
               # IP and device id of inactive players are deleted after this many days
               ipRetentionDays: 90
             """;
@@ -158,12 +162,12 @@ public record AppConfig(
                 new AdminCfg(
                         pick(env, "BB_SERVER_NAME", admin, "serverName", "MyServer"),
                         pick(env, "BB_ROOT_PASSWORD_HASH", admin, "rootPasswordHash", ""),
-                        pick(env, "BB_BROADCAST_PREFIX", admin, "broadcastPrefix", DEFAULT_PREFIX)
+                        pick(env, "BB_BROADCAST_PREFIX", admin, "broadcastPrefix", DEFAULT_PREFIX),
+                        true, // 2FA ist Pflicht und nicht abschaltbar
+                        pick(env, "BB_DATA_KEY", admin, "dataKey", "").trim()
                 ),
                 new Features(
                         pick(env, "BB_DISCORD_WEBHOOK", features, "discordWebhookUrl", "").trim(),
-                        Boolean.parseBoolean(pick(env, "BB_PUBLIC_API", features, "publicApi", "false").trim()),
-                        Boolean.parseBoolean(pick(env, "BB_APPEALS", features, "appeals", "true").trim()),
                         parseInt(pick(env, "BB_IP_RETENTION_DAYS", features, "ipRetentionDays", "90"), "features.ipRetentionDays", sourceLabel)
                 )
         );
@@ -174,6 +178,12 @@ public record AppConfig(
         }
         if (cfg.features.ipRetentionDays() < 1) {
             throw new IllegalStateException("Config error (" + sourceLabel + "): features.ipRetentionDays must be at least 1.");
+        }
+
+        try {
+            SecretBox.fromBase64(cfg.admin.dataKey());
+        } catch (IllegalStateException e) {
+            throw new IllegalStateException("Config error (" + sourceLabel + "): admin." + e.getMessage() + " (or set BB_DATA_KEY).");
         }
 
         if (cfg.db.jdbcUrl().isBlank()) {

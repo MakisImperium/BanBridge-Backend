@@ -47,12 +47,18 @@ public final class AdminAuth {
     private final Map<HttpExchange, Map<String, Object>> perRequest = Collections.synchronizedMap(new WeakHashMap<>());
 
     private final Db db;
+    private final SecretBox box;
+    private final boolean require2fa;
     // 5 Fehlversuche je IP+Benutzer, 20 je IP, jeweils in 15 Minuten
     private final LoginThrottle perUser = new LoginThrottle(5, Duration.ofMinutes(15), Clock.systemUTC());
     private final LoginThrottle perIp = new LoginThrottle(20, Duration.ofMinutes(15), Clock.systemUTC());
+    // Falsche 2FA-Codes je Konto, unabhängig von der IP: 10 in 15 Minuten, danach kein Code-Login für dieses Konto
+    private final LoginThrottle codeFailures = new LoginThrottle(10, Duration.ofMinutes(15), Clock.systemUTC());
 
-    public AdminAuth(Db db) {
+    public AdminAuth(Db db, SecretBox box, boolean require2fa) {
         this.db = db;
+        this.box = box;
+        this.require2fa = require2fa;
     }
 
     public boolean isLoggedIn(HttpExchange ex) {
@@ -63,27 +69,40 @@ public final class AdminAuth {
         Map<String, Object> cache = cache(ex);
         if (cache.containsKey("user")) return (String) cache.get("user");
 
-        String user = lookupSessionUser(ex);
-        cache.put("user", user);
-        return user;
+        lookupSession(ex, cache);
+        return (String) cache.get("user");
     }
 
-    private String lookupSessionUser(HttpExchange ex) {
+    /**
+     * Mit Pflicht-2FA: angemeldet, aber noch ohne 2FA. Solche Benutzer dürfen nur ihre Kontoseite nutzen.
+     */
+    public boolean needsTwoFactorSetup(HttpExchange ex) {
+        return require2fa && loggedInUsername(ex) != null && !Boolean.TRUE.equals(cache(ex).get("tfa"));
+    }
+
+    public boolean twoFactorRequired() {
+        return require2fa;
+    }
+
+    private void lookupSession(HttpExchange ex, Map<String, Object> cache) {
+        cache.put("user", null);
         String token = cookie(ex, COOKIE_NAME);
-        if (token == null || token.isBlank()) return null;
+        if (token == null || token.isBlank()) return;
 
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement(
-                     "SELECT s.username FROM web_sessions s " +
+                     "SELECT s.username, u.totp_secret IS NOT NULL AS tfa FROM web_sessions s " +
                              "JOIN web_users u ON u.username = s.username " +
                              "WHERE s.token_hash=? AND s.expires_at > CURRENT_TIMESTAMP(3) AND u.disabled_at IS NULL LIMIT 1")) {
             ps.setString(1, ServerAuth.sha256Hex(token));
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getString(1) : null;
+                if (rs.next()) {
+                    cache.put("user", rs.getString(1));
+                    cache.put("tfa", rs.getBoolean(2));
+                }
             }
         } catch (Exception e) {
             System.err.println("[BackendBridgeService] Session lookup failed: " + e.getMessage());
-            return null;
         }
     }
 
@@ -141,14 +160,15 @@ public final class AdminAuth {
         try (Connection c = db.getConnection()) {
             boolean ok;
             String totp = null;
+            String storedHash = null;
             try (PreparedStatement ps = c.prepareStatement(
                     "SELECT password_hash, disabled_at, totp_secret FROM web_users WHERE username=? LIMIT 1")) {
                 ps.setString(1, u);
                 try (ResultSet rs = ps.executeQuery()) {
                     ok = rs.next()
                             && rs.getTimestamp("disabled_at") == null
-                            && PasswordUtil.verifyPbkdf2(password, rs.getString("password_hash"));
-                    if (ok) totp = rs.getString("totp_secret");
+                            && PasswordUtil.verifyPbkdf2(password, storedHash = rs.getString("password_hash"));
+                    if (ok) totp = box.open(rs.getString("totp_secret"), u);
                 }
             }
 
@@ -157,14 +177,25 @@ public final class AdminAuth {
                 perUser.recordFailure(userKey);
                 return LoginResult.BAD_CREDENTIALS;
             }
-            perUser.reset(userKey);
+            if (PasswordUtil.needsRehash(storedHash)) {
+                // Ältere Hashes mit weniger Runden still auf den aktuellen Stand bringen
+                try (PreparedStatement ps = c.prepareStatement("UPDATE web_users SET password_hash=? WHERE username=?")) {
+                    ps.setString(1, PasswordUtil.hashPbkdf2(password));
+                    ps.setString(2, u);
+                    ps.executeUpdate();
+                }
+            }
 
             if (totp != null) {
+                if (codeFailures.isBlocked(u.toLowerCase())) return LoginResult.THROTTLED;
+                // Höchstens ein offener Code-Schritt je Konto, sonst ließen sich parallel Codes raten
+                pending.values().removeIf(pd -> pd.username().equalsIgnoreCase(u));
                 String p = newToken();
                 pending.put(ServerAuth.sha256Hex(p), new Pending(u, totp, System.currentTimeMillis() + PENDING_TTL.toMillis(), new int[1]));
                 setCookie(ex, PENDING_COOKIE, p, true, (int) PENDING_TTL.toSeconds());
                 return LoginResult.NEEDS_CODE;
             }
+            perUser.reset(userKey);
             createSession(ex, c, u);
             return LoginResult.OK;
         } catch (Exception e) {
@@ -178,13 +209,25 @@ public final class AdminAuth {
         String p = cookie(ex, PENDING_COOKIE);
         Pending pd = p == null ? null : pending.get(ServerAuth.sha256Hex(p));
         if (pd == null || pd.expiresAt() < System.currentTimeMillis()) return LoginResult.THROTTLED;
+        String ip = clientIp(ex);
+        String account = pd.username().toLowerCase();
+        String userKey = ip + "|" + account;
+        if (codeFailures.isBlocked(account) || perIp.isBlocked(ip) || perUser.isBlocked(userKey)) {
+            pending.remove(ServerAuth.sha256Hex(p));
+            return LoginResult.THROTTLED;
+        }
         if (!Totp.verify(pd.secret(), code, Instant.now().getEpochSecond())) {
+            // Falsche Codes zählen wie falsche Passwörter, sonst setzt ein erneuter Passwort-Login das Raten zurück
+            codeFailures.recordFailure(account);
+            perIp.recordFailure(ip);
+            perUser.recordFailure(userKey);
             synchronized (pd) {
                 if (++pd.attempts()[0] >= 5) pending.remove(ServerAuth.sha256Hex(p));
             }
             return LoginResult.BAD_CREDENTIALS;
         }
         pending.remove(ServerAuth.sha256Hex(p));
+        perUser.reset(userKey);
         setCookie(ex, PENDING_COOKIE, "", true, 0);
         try (Connection c = db.getConnection()) {
             createSession(ex, c, pd.username());
@@ -212,6 +255,27 @@ public final class AdminAuth {
         }
         setCookie(ex, COOKIE_NAME, token, true, (int) SESSION_TTL.toSeconds());
         forget(ex);
+        noteLoginIp(c, username, clientIp(ex));
+    }
+
+    /** Meldet per Discord, wenn sich ein Admin von einer anderen IP als beim letzten Mal anmeldet. */
+    private static void noteLoginIp(Connection c, String username, String ip) throws Exception {
+        String last;
+        try (PreparedStatement ps = c.prepareStatement("SELECT last_login_ip FROM web_users WHERE username=?")) {
+            ps.setString(1, username);
+            try (ResultSet rs = ps.executeQuery()) {
+                last = rs.next() ? rs.getString(1) : null;
+            }
+        }
+        if (ip.equals(last)) return;
+        try (PreparedStatement ps = c.prepareStatement("UPDATE web_users SET last_login_ip=? WHERE username=?")) {
+            ps.setString(1, ip);
+            ps.setString(2, username);
+            ps.executeUpdate();
+        }
+        if (last != null) {
+            Discord.send("Admin-Login von neuer IP", "**" + username + "** hat sich von `" + ip + "` angemeldet (zuvor `" + last + "`).", Discord.AMBER);
+        }
     }
 
     public void logout(HttpExchange ex) {
@@ -244,6 +308,7 @@ public final class AdminAuth {
         pending.values().removeIf(pd -> pd.expiresAt() < now);
         perIp.sweep();
         perUser.sweep();
+        codeFailures.sweep();
         try (Connection c = db.getConnection();
              PreparedStatement ps = c.prepareStatement("DELETE FROM web_sessions WHERE expires_at < CURRENT_TIMESTAMP(3)")) {
             ps.executeUpdate();
@@ -258,10 +323,23 @@ public final class AdminAuth {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
     }
 
-    /** Direkte Gegenstelle; Proxy-Header werden bewusst nicht vertraut, sonst ließe sich die Sperre umgehen. */
     static String clientIp(HttpExchange ex) {
         var addr = ex.getRemoteAddress();
-        return (addr == null || addr.getAddress() == null) ? "unknown" : addr.getAddress().getHostAddress();
+        return clientIp(addr == null ? null : addr.getAddress(), ex.getRequestHeaders().getFirst("X-Forwarded-For"));
+    }
+
+    /**
+     * Direkte Gegenstelle. X-Forwarded-For zählt nur, wenn sie ein Proxy auf demselben Host ist (Loopback),
+     * sonst ließe sich die Login-Sperre von außen per Header umgehen. Der letzte Eintrag stammt vom Proxy selbst.
+     */
+    static String clientIp(java.net.InetAddress peer, String forwardedFor) {
+        if (peer == null) return "unknown";
+        if (peer.isLoopbackAddress() && forwardedFor != null && !forwardedFor.isBlank()) {
+            String[] parts = forwardedFor.split(",");
+            String last = parts[parts.length - 1].trim();
+            if (!last.isEmpty()) return last;
+        }
+        return peer.getHostAddress();
     }
 
     public static String cookie(HttpExchange ex, String name) {

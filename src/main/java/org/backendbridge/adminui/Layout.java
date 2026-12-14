@@ -26,7 +26,6 @@ public final class Layout {
     private static final NavItem[] GAME = {
             new NavItem("players", "/admin/players", "players.view", "Spieler", "Players", AdminIcons.players()),
             new NavItem("bans", "/admin/bans", "bans.view", "Bans", "Bans", AdminIcons.gavel()),
-            new NavItem("appeals", "/admin/appeals", "bans.appeals", "Einsprüche", "Appeals", AdminIcons.inbox()),
             new NavItem("stats", "/admin/stats", "stats.view", "Server-Statistik", "Server stats", AdminIcons.activity()),
     };
     private static final NavItem[] ADMIN = {
@@ -149,7 +148,7 @@ public final class Layout {
 
     private static String backPath(String active) {
         return switch (active == null ? "" : active) {
-            case "bans", "appeals", "stats", "servers", "broadcasts", "users", "roles", "audit", "account" -> "/admin/" + active;
+            case "bans", "stats", "servers", "broadcasts", "users", "roles", "audit", "account" -> "/admin/" + active;
             default -> "/admin/players";
         };
     }

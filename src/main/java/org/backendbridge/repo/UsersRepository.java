@@ -22,9 +22,11 @@ import java.util.List;
 public final class UsersRepository {
 
     private final Db db;
+    private final org.backendbridge.SecretBox box;
 
-    public UsersRepository(Db db) {
+    public UsersRepository(Db db, org.backendbridge.SecretBox box) {
         this.db = db;
+        this.box = box;
     }
 
     /**
@@ -129,8 +131,7 @@ public final class UsersRepository {
         String u = username.trim();
         if ("root".equalsIgnoreCase(u)) throw new IllegalArgumentException("root is reserved");
 
-        if (rawPassword == null) rawPassword = "";
-        if (rawPassword.trim().length() < 8) throw new IllegalArgumentException("password too short (min 8)");
+        PasswordUtil.checkNewPassword(u, rawPassword);
 
         if (roleId <= 0) throw new IllegalArgumentException("roleId missing");
 
@@ -176,8 +177,7 @@ public final class UsersRepository {
         if (username == null || username.isBlank()) throw new IllegalArgumentException("username missing");
         String u = username.trim();
 
-        if (rawPassword == null) rawPassword = "";
-        if (rawPassword.trim().length() < 8) throw new IllegalArgumentException("new password too short (min 8)");
+        PasswordUtil.checkNewPassword(u, rawPassword);
 
         String newHash = PasswordUtil.hashPbkdf2(rawPassword);
 
@@ -195,8 +195,7 @@ public final class UsersRepository {
         String u = (username == null) ? "" : username.trim();
         if (u.isBlank()) throw new IllegalArgumentException("username missing");
 
-        if (newPassword == null) newPassword = "";
-        if (newPassword.trim().length() < 8) throw new IllegalArgumentException("new password too short (min 8)");
+        PasswordUtil.checkNewPassword(u, newPassword);
 
         String existingHash;
         try (Connection c = db.getConnection();
@@ -229,17 +228,17 @@ public final class UsersRepository {
     // ---------------------------------------------------------------- 2FA
 
     public String totpSecret(String username) throws Exception {
-        return column(username, "totp_secret");
+        return box.open(column(username, "totp_secret"), username);
     }
 
     public String totpPending(String username) throws Exception {
-        return column(username, "totp_pending");
+        return box.open(column(username, "totp_pending"), username);
     }
 
     /** Startet die Einrichtung: neues Geheimnis, erst nach bestätigtem Code aktiv. */
     public String startTotp(String username) throws Exception {
         String secret = org.backendbridge.Totp.newSecret();
-        update(username, "UPDATE web_users SET totp_pending=? WHERE username=?", secret);
+        update(username, "UPDATE web_users SET totp_pending=? WHERE username=?", box.seal(secret, username));
         return secret;
     }
 
@@ -249,6 +248,33 @@ public final class UsersRepository {
 
     public void disableTotp(String username) throws Exception {
         update(username, "UPDATE web_users SET totp_secret=NULL, totp_pending=NULL WHERE username=?", null);
+    }
+
+    /**
+     * Verschlüsselt beim Start alle noch im Klartext gespeicherten TOTP-Geheimnisse, sobald ein dataKey gesetzt ist.
+     *
+     * @return Anzahl umgestellter Benutzer
+     */
+    public int sealLegacyTotpSecrets() throws Exception {
+        if (!box.enabled()) return 0;
+        int n = 0;
+        try (Connection c = db.getConnection()) {
+            List<String[]> rows = new ArrayList<>();
+            try (PreparedStatement ps = c.prepareStatement(
+                    "SELECT username, totp_secret, totp_pending FROM web_users WHERE totp_secret NOT LIKE 'gcm1$%' OR totp_pending NOT LIKE 'gcm1$%'");
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) rows.add(new String[]{rs.getString(1), rs.getString(2), rs.getString(3)});
+            }
+            try (PreparedStatement ps = c.prepareStatement("UPDATE web_users SET totp_secret=?, totp_pending=? WHERE username=?")) {
+                for (String[] r : rows) {
+                    ps.setString(1, r[1] == null || r[1].startsWith(org.backendbridge.SecretBox.PREFIX) ? r[1] : box.seal(r[1], r[0]));
+                    ps.setString(2, r[2] == null || r[2].startsWith(org.backendbridge.SecretBox.PREFIX) ? r[2] : box.seal(r[2], r[0]));
+                    ps.setString(3, r[0]);
+                    n += ps.executeUpdate();
+                }
+            }
+        }
+        return n;
     }
 
     private String column(String username, String col) throws Exception {

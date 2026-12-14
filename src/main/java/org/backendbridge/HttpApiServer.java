@@ -10,7 +10,6 @@ import org.backendbridge.adminui.Layout;
 import org.backendbridge.adminui.PageCtx;
 import org.backendbridge.adminui.AdminPagesOps;
 import org.backendbridge.repo.AdminRepository;
-import org.backendbridge.repo.AppealsRepository;
 import org.backendbridge.repo.ModerationRepository;
 import org.backendbridge.repo.OperationsRepository;
 import org.backendbridge.repo.UsersRepository;
@@ -77,12 +76,11 @@ public final class HttpApiServer {
     private final ServersRepository serversRepo;
     private final AdminRepository adminRepo;
     private final ModerationRepository moderation;
-    private final AppealsRepository appeals;
     private final OperationsRepository ops;
     private final UsersRepository users;
 
-    /** Einsprüche pro IP: höchstens 5 pro Stunde. */
-    private final LoginThrottle appealThrottle = new LoginThrottle(5, Duration.ofHours(1), java.time.Clock.systemUTC());
+    // Falsche Server-Tokens: 30 je IP in 15 Minuten, danach 429 (bremst Raten und Fehlkonfigurationen)
+    private final LoginThrottle serverTokenThrottle = new LoginThrottle(30, Duration.ofMinutes(15), java.time.Clock.systemUTC());
 
     private HttpServer server;
     private ScheduledExecutorService sweeper;
@@ -100,12 +98,10 @@ public final class HttpApiServer {
             ServersRepository serversRepo,
             AdminRepository adminRepo,
             ModerationRepository moderation,
-            AppealsRepository appeals,
             OperationsRepository ops,
             UsersRepository users
     ) {
         this.moderation = moderation;
-        this.appeals = appeals;
         this.ops = ops;
         this.users = users;
         this.cfg = cfg;
@@ -128,7 +124,6 @@ public final class HttpApiServer {
         registerServerApi();
         registerAdmin();
         registerModeration();
-        registerPublic();
 
         route("/", ex -> {
             requireMethod(ex, "GET");
@@ -331,8 +326,16 @@ public final class HttpApiServer {
 
     /** Liefert den angemeldeten Server oder schickt 401. */
     private ServerAuth.Principal serverPrincipal(HttpExchange ex) throws IOException {
+        String ip = AdminAuth.clientIp(ex);
+        if (serverTokenThrottle.isBlocked(ip)) {
+            sendError(ex, 429, "too_many_requests", "too many invalid tokens, try again later");
+            return null;
+        }
         ServerAuth.Principal p = serverAuth.authenticate(ex);
-        if (p == null) sendError(ex, 401, "unauthorized", null);
+        if (p == null) {
+            serverTokenThrottle.recordFailure(ip);
+            sendError(ex, 401, "unauthorized", null);
+        }
         return p;
     }
 
@@ -726,27 +729,6 @@ public final class HttpApiServer {
                     () -> moderation.deleteTemplate(ctx.username(), parseLong(form.get("id"), 0)));
         });
 
-        route("/admin/appeals", ex -> {
-            requireMethod(ex, "GET");
-            if (!requireAdmin(ex) || !requirePerm(ex, "bans.appeals")) return;
-            sendHtml(ex, 200, AdminPagesOps.appeals(ctx(ex), appeals.list(), cfg.features().appeals()));
-        });
-
-        route("/admin/appeals/decide", ex -> {
-            if (!adminPost(ex, "bans.appeals", true)) return;
-            Map<String, String> form = readForm(ex);
-            if (form == null) return;
-            PageCtx ctx = ctx(ex);
-            boolean accept = "accept".equals(form.get("decision"));
-            // Annehmen hebt den Bann auf, das braucht auch das Entbann-Recht
-            if (accept && !ctx.can("bans.unban")) {
-                redirectToast(ex, "/admin/appeals", "error", ctx.t("Zum Annehmen fehlt dir das Recht, Bans aufzuheben", "You need the unban permission to accept"));
-                return;
-            }
-            act(ex, "/admin/appeals", accept ? ctx.t("Angenommen, Bann aufgehoben", "Accepted, ban revoked") : ctx.t("Abgelehnt", "Rejected"),
-                    () -> appeals.decide(ctx.username(), parseLong(form.get("id"), 0), accept, form.get("note")));
-        });
-
         route("/admin/broadcasts", ex -> {
             requireMethod(ex, "GET");
             if (!requireAdmin(ex) || !requirePerm(ex, "broadcasts.manage")) return;
@@ -800,6 +782,10 @@ public final class HttpApiServer {
             Map<String, String> form = readForm(ex);
             if (form == null) return;
             PageCtx ctx = ctx(ex);
+            if (adminAuth.twoFactorRequired()) {
+                sendHtml(ex, 400, adminRepo.renderAccountHtml(ctx, ctx.t("2FA ist Pflicht und kann nicht abgeschaltet werden", "2FA is mandatory and cannot be turned off")));
+                return;
+            }
             if (!Totp.verify(users.totpSecret(ctx.username()), form.get("code"), Instant.now().getEpochSecond())) {
                 sendHtml(ex, 400, adminRepo.renderAccountHtml(ctx, ctx.t("Der Code stimmt nicht", "The code is wrong")));
                 return;
@@ -820,77 +806,6 @@ public final class HttpApiServer {
         } catch (Exception e) {
             throw new IllegalArgumentException("start time invalid");
         }
-    }
-
-    // ================================================================ Öffentlich
-
-    private void registerPublic() {
-        route("/appeal", ex -> {
-            if (!cfg.features().appeals()) {
-                sendText(ex, 404, "text/plain; charset=utf-8", "not found");
-                return;
-            }
-            Lang lang = requestLang(ex);
-            String name = adminRepo.serverName();
-            if (isMethod(ex, "GET")) {
-                sendHtml(ex, 200, AdminPagesOps.publicAppeal(name, lang, null, null, null, false));
-                return;
-            }
-            if (!adminPost(ex, null, false)) return;
-            Map<String, String> form = readForm(ex);
-            if (form == null) return;
-            String ip = AdminAuth.clientIp(ex);
-            if (appealThrottle.isBlocked(ip)) {
-                sendHtml(ex, 429, AdminPagesOps.publicAppeal(name, lang,
-                        t(lang, "Zu viele Einsprüche von deinem Anschluss. Bitte später erneut versuchen.",
-                                "Too many appeals from your connection. Please try again later."), null, null, false));
-                return;
-            }
-            appealThrottle.recordFailure(ip);
-            try {
-                String code = appeals.submit(form.get("player"), form.get("message"));
-                sendHtml(ex, 200, AdminPagesOps.publicAppeal(name, lang, null, code, null, false));
-            } catch (IllegalArgumentException e) {
-                sendHtml(ex, 400, AdminPagesOps.publicAppeal(name, lang, appealError(lang, e.getMessage()), null, null, false));
-            }
-        });
-
-        route("/appeal/status", ex -> {
-            requireMethod(ex, "GET");
-            if (!cfg.features().appeals()) {
-                sendText(ex, 404, "text/plain; charset=utf-8", "not found");
-                return;
-            }
-            Lang lang = requestLang(ex);
-            AppealsRepository.Status st = appeals.status(queryParam(ex, "code"));
-            sendHtml(ex, st == null ? 404 : 200, AdminPagesOps.publicAppeal(adminRepo.serverName(), lang, null, null, st, st == null));
-        });
-
-        route("/api/public/", ex -> {
-            requireMethod(ex, "GET");
-            if (!cfg.features().publicApi()) {
-                sendError(ex, 404, "not_found", "public API is disabled");
-                return;
-            }
-            ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-            ex.getResponseHeaders().set("Cache-Control", "public, max-age=60");
-            String path = ex.getRequestURI().getPath();
-            switch (path) {
-                case "/api/public/bans" -> sendJson(ex, 200, ops.publicBansJson());
-                case "/api/public/leaderboard" -> sendJson(ex, 200, ops.leaderboardJson(queryParam(ex, "by"), (int) parseLong(queryParam(ex, "limit"), 10)));
-                default -> sendError(ex, 404, "not_found", null);
-            }
-        });
-    }
-
-    /** Spielerfreundliche Fehlermeldung für die öffentliche Seite. */
-    private static String appealError(Lang lang, String msg) {
-        return switch (msg == null ? "" : msg) {
-            case "player missing" -> t(lang, "Bitte Gamertag oder XUID angeben", "Please enter your gamertag or XUID");
-            case "message too short (min 20)" -> t(lang, "Bitte begründe deinen Einspruch mit mindestens 20 Zeichen", "Please explain your appeal in at least 20 characters");
-            case "an appeal for this ban is already open" -> t(lang, "Für diesen Bann läuft schon ein Einspruch", "An appeal for this ban is already open");
-            default -> t(lang, "Für diesen Spieler gibt es keinen aktiven Bann", "There is no active ban for this player");
-        };
     }
 
     private void serverTokenAction(HttpExchange ex, String action) throws Exception {
@@ -948,7 +863,6 @@ public final class HttpApiServer {
         var perms = adminAuth.permissions(ex);
         Map<String, Integer> badges = new HashMap<>();
         try {
-            if (perms.contains("bans.appeals")) badges.put("appeals", appeals.openCount());
             if (perms.contains("servers.manage")) badges.put("servers", ops.openAlerts().size());
         } catch (Exception e) {
             System.err.println("[BackendBridgeService] Badge counts failed: " + e.getMessage());
@@ -967,6 +881,10 @@ public final class HttpApiServer {
     }
 
     private boolean requirePerm(HttpExchange ex, String permKey) throws Exception {
+        if (adminAuth.needsTwoFactorSetup(ex)) {
+            redirectToast(ex, "/admin/account", "error", ctx(ex).t("Richte zuerst 2FA ein", "Set up 2FA first"));
+            return false;
+        }
         if (adminAuth.hasPermission(ex, permKey)) return true;
         // Ohne Recht auf die Spielerliste würde eine Weiterleitung dorthin im Kreis laufen
         if (!adminAuth.hasPermission(ex, "players.view")) {
@@ -983,7 +901,7 @@ public final class HttpApiServer {
             sendError(ex, 401, "unauthorized", null);
             return false;
         }
-        if (permKey != null && !adminAuth.hasPermission(ex, permKey)) {
+        if (adminAuth.needsTwoFactorSetup(ex) || (permKey != null && !adminAuth.hasPermission(ex, permKey))) {
             sendError(ex, 403, "forbidden", null);
             return false;
         }
@@ -1176,7 +1094,9 @@ public final class HttpApiServer {
 
     /** Nur lokale Pfade, sonst ließe sich über "back" auf fremde Seiten umleiten. */
     static String safeBack(String back) {
-        if (back == null || !back.startsWith("/") || back.startsWith("//") || back.startsWith("/\\")) return "/admin/players";
+        // Browser entfernen Tab/Zeilenumbruch und lesen Backslash wie "/": "/<TAB>/evil" würde sonst zu "//evil"
+        if (back == null || !back.startsWith("/") || back.startsWith("//")
+                || back.indexOf('\\') >= 0 || back.chars().anyMatch(ch -> ch < 0x20 || ch == 0x7f)) return "/admin/players";
         return back;
     }
 
