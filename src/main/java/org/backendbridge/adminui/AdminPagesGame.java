@@ -1,7 +1,7 @@
 package org.backendbridge.adminui;
 
 import org.backendbridge.Json;
-import org.backendbridge.repo.AdminRepository;
+import org.backendbridge.repo.ModerationRepository;
 import org.backendbridge.repo.MetricsRepository;
 
 import java.util.LinkedHashMap;
@@ -98,7 +98,8 @@ public final class AdminPagesGame {
 
     // ---------------------------------------------------------------- Bans
 
-    public static String bans(PageCtx ctx, long totalPlayers, long activeBans, long revokedBans, long totalBans, String rowsHtml) {
+    /** {@code afterHtml}: Zusatz unter der Tabelle, z. B. die Bann-Vorlagen. */
+    public static String bans(PageCtx ctx, long totalPlayers, long activeBans, long revokedBans, long totalBans, String rowsHtml, String afterHtml) {
         Lang l = ctx.lang();
         String stats = "<div class=\"stats\">"
                 + stat(ctx.t("Aktive Bans", "Active bans"), esc(num(l, activeBans)), "activeBans", null, true)
@@ -113,7 +114,7 @@ public final class AdminPagesGame {
                 ctx.t("Erstellt", "Created"), ctx.t("Läuft ab", "Expires"), ctx.t("Aufgehoben", "Revoked"));
 
         String sub = esc(ctx.t("Bans aller Server, neueste Änderung zuerst", "Bans from every server, latest change first"));
-        return page(ctx, "bans", "Bans", sub, "", stats + table);
+        return page(ctx, "bans", "Bans", sub, "", stats + table + afterHtml);
     }
 
     /** {@code state}: active, expired oder revoked. */
@@ -153,7 +154,7 @@ public final class AdminPagesGame {
 
     // ---------------------------------------------------------------- Server-Statistik
 
-    public static String serverStats(PageCtx ctx, String serverKeyOrNull, List<String> serverKeys, MetricsRepository.Metrics latest) {
+    public static String serverStats(PageCtx ctx, String serverKeyOrNull, List<String> serverKeys, MetricsRepository.Metrics latest, String alertsHtml) {
         String sk = serverKeyOrNull == null ? "" : serverKeyOrNull;
 
         if (sk.isBlank()) {
@@ -210,7 +211,7 @@ public final class AdminPagesGame {
         // JSON in einem Daten-Script: nur "<" muss maskiert werden, damit kein </script> entsteht
         String seedJson = Json.write(seed).replace("<", "\\u003c");
 
-        String body = "<div class=\"stats-root\" data-stats-root data-server-key=\"" + esc(sk) + "\">"
+        String body = alertsHtml + "<div class=\"stats-root\" data-stats-root data-server-key=\"" + esc(sk) + "\">"
                 + stats + noData + main + small
                 + "<script type=\"application/json\" id=\"stats-seed\">" + seedJson + "</script></div>";
 
@@ -236,7 +237,17 @@ public final class AdminPagesGame {
         return page(ctx, "players", ctx.t("Spieler nicht gefunden", "Player not found"), "", "", body);
     }
 
-    public static String playerDetail(PageCtx ctx, PlayerView p, BanView ban, List<AdminRepository.BanEvent> events) {
+    /** Alles, was die Spielerseite über den Bann hinaus zeigt. */
+    public record Extras(
+            List<ModerationRepository.Alt> alts,
+            List<ModerationRepository.Evasion> evasion,
+            ModerationRepository.Mute mute,
+            List<ModerationRepository.TimelineEntry> timeline,
+            List<ModerationRepository.NameEntry> names,
+            List<ModerationRepository.Template> templates
+    ) {}
+
+    public static String playerDetail(PageCtx ctx, PlayerView p, BanView ban, Extras x) {
         Lang l = ctx.lang();
 
         String sub = """
@@ -248,25 +259,42 @@ public final class AdminPagesGame {
                 ? "<span class=\"status status-lg\">" + dot("on") + "<span>" + esc(ctx.t("Online auf ", "Online on ")) + "<b>" + esc(p.onlineServerKey()) + "</b></span></span>"
                 : "<span class=\"status status-lg\">" + dot("off") + "<span class=\"muted\">Offline</span></span>";
         if (ban != null) status += "<span class=\"tag tag-danger\">" + esc(ctx.t("Gebannt", "Banned")) + "</span>";
+        if (x.mute() != null) status += "<span class=\"tag tag-warn\">" + esc(ctx.t("Stummgeschaltet", "Muted")) + "</span>";
 
-        String facts = """
+        StringBuilder left = new StringBuilder();
+
+        if (!x.evasion().isEmpty()) {
+            StringBuilder items = new StringBuilder();
+            for (var e : x.evasion()) {
+                items.append("<li>").append(esc("IP".equals(e.via()) ? ctx.t("Gleiche IP wie ", "Same IP as ") : ctx.t("Gleiches Gerät wie ", "Same device as ")))
+                        .append("<a href=\"/admin/player?xuid=").append(esc(urlEncode(e.bannedXuid()))).append("\">")
+                        .append(esc(e.bannedName() == null ? e.bannedXuid() : e.bannedName())).append("</a>")
+                        .append(" <span class=\"muted mono\">#").append(e.banId()).append("</span></li>");
+            }
+            left.append(card(ctx.t("Mögliche Bann-Umgehung", "Possible ban evasion"), null,
+                    "<ul class=\"plain\">" + items + "</ul>", "card-alert"));
+        }
+
+        String formerNames = x.names().size() > 1
+                ? "<div><dt>" + esc(ctx.t("Frühere Namen", "Former names")) + "</dt><dd>"
+                + esc(String.join(", ", x.names().stream().skip(1).map(ModerationRepository.NameEntry::name).toList())) + "</dd></div>"
+                : "";
+        left.append(card(ctx.t("Überblick", "Overview"), null, """
             <dl class="facts">
               <div><dt>%s</dt><dd>%s</dd></div>
               <div><dt>Kills</dt><dd>%s</dd></div>
               <div><dt>Deaths</dt><dd>%s</dd></div>
               <div><dt>%s</dt><dd>%s</dd></div>
               <div><dt>%s</dt><dd>%s</dd></div>
+              %s
             </dl>
             """.formatted(
                 esc(ctx.t("Spielzeit", "Playtime")), esc(formatSeconds(p.playtimeSeconds())),
                 esc(num(l, p.kills())),
                 esc(num(l, p.deaths())),
                 esc(ctx.t("Zuletzt gesehen", "Last seen")), time(p.lastSeenIso(), true),
-                esc(ctx.t("Status geändert", "Status changed")), time(p.onlineUpdatedIso(), true)
-        );
-
-        StringBuilder left = new StringBuilder();
-        left.append(card(ctx.t("Überblick", "Overview"), null, facts));
+                esc(ctx.t("Status geändert", "Status changed")), time(p.onlineUpdatedIso(), true),
+                formerNames)));
 
         if (ban != null) {
             String expires = ban.expiresAtIso() == null ? esc(ctx.t("Permanent", "Permanent")) : time(ban.expiresAtIso(), false);
@@ -285,38 +313,77 @@ public final class AdminPagesGame {
             ), "card-alert"));
         }
 
-        if (events != null && !events.isEmpty()) {
+        left.append(card(ctx.t("Zeitleiste", "Timeline"), esc(ctx.t("Bans, Verwarnungen, Mutes, Kicks, Notizen, Namen", "Bans, warnings, mutes, kicks, notes, names")),
+                timeline(ctx, x.timeline())));
+
+        if (ctx.can("players.alts")) {
             StringBuilder rows = new StringBuilder();
-            for (AdminRepository.BanEvent ev : events) {
-                String actor = ev.actorUsername() != null ? ev.actorUsername() : ev.actorServerKey();
-                rows.append("<tr><td><span class=\"tag\">").append(esc(eventLabel(l, ev.eventType()))).append("</span></td>")
-                        .append("<td>").append(esc(actor)).append(" <span class=\"muted\">").append(esc(ev.actorType())).append("</span></td>")
-                        .append("<td data-sort=\"").append(esc(ev.createdAtIso())).append("\">").append(time(ev.createdAtIso(), false)).append("</td>")
-                        .append("<td class=\"wrap\">").append(esc(ev.details())).append("</td></tr>");
+            for (var a : x.alts()) {
+                rows.append("<tr><td><a class=\"who\" href=\"/admin/player?xuid=").append(esc(urlEncode(a.xuid()))).append("\"><span class=\"who-name\">")
+                        .append(esc(a.name() == null ? a.xuid() : a.name())).append("</span><span class=\"who-id mono\">").append(esc(a.xuid())).append("</span></a></td><td>")
+                        .append(a.sameIp() ? "<span class=\"tag\">IP</span> " : "")
+                        .append(a.sameDevice() ? "<span class=\"tag\">" + esc(ctx.t("Gerät", "Device")) + "</span>" : "")
+                        .append("</td><td data-sort=\"").append(esc(a.lastSeenIso())).append("\">").append(time(a.lastSeenIso(), true)).append("</td><td>")
+                        .append(a.banned() ? "<span class=\"tag tag-danger\">" + esc(ctx.t("Gebannt", "Banned")) + "</span>" : "").append("</td></tr>");
             }
-            left.append(table(l, ctx.t("Verlauf dieses Banns", "History of this ban"), null, null, rows.toString(), "",
-                    ctx.t("Ereignis", "Event"), ctx.t("Von", "By"), ctx.t("Zeit", "Time"), "Details"));
+            left.append(table(l, ctx.t("Zweitaccounts", "Alt accounts"), null, null, rows.toString(),
+                    ctx.t("Keine anderen Accounts mit derselben IP oder demselben Gerät", "No other accounts with the same IP or device"),
+                    ctx.t("Account", "Account"), ctx.t("Gemeinsam", "Shared"), ctx.t("Zuletzt gesehen", "Last seen"), "Status"));
         }
 
         StringBuilder right = new StringBuilder();
-        right.append(card(ctx.t("Moderation", "Moderation"), null, moderation(ctx, p.xuid(), ban != null)));
+        right.append(card(ctx.t("Bann", "Ban"), null, banForm(ctx, p.xuid(), ban != null, x)));
+        if (ctx.can("players.moderate")) {
+            right.append(card(ctx.t("Verwarnen und Stummschalten", "Warn and mute"), null, warnMuteForms(ctx, p.xuid(), x.mute())));
+            right.append(card(ctx.t("Notiz", "Note"), esc(ctx.t("Nur im Panel sichtbar", "Only visible in the panel")), """
+                <form class="stack" method="post" action="/admin/player/note">
+                  <input type="hidden" name="xuid" value="%s">
+                  <textarea class="input" name="note" rows="3" maxlength="512" aria-label="%s" required></textarea>
+                  <button class="btn" type="submit">%s</button>
+                </form>
+                """.formatted(esc(p.xuid()), esc(ctx.t("Notiz", "Note")), esc(ctx.t("Notiz speichern", "Save note")))));
+        }
         if (ctx.can("server.commands")) right.append(card(ctx.t("Live-Aktionen", "Live actions"), null, liveActions(ctx, p)));
 
         String body = "<div class=\"split\"><div class=\"split-main\">" + left + "</div><div class=\"split-side\">" + right + "</div></div>";
-        String back = "<a class=\"btn btn-ghost\" href=\"/admin/players\">" + AdminIcons.back() + "<span>" + esc(ctx.t("Alle Spieler", "All players")) + "</span></a>";
-        return page(ctx, "players", p.name(), "<span class=\"sub-line\">" + sub + "</span><span class=\"sub-line\">" + status + "</span>", back, body);
+        String backBtn = "<a class=\"btn btn-ghost\" href=\"/admin/players\">" + AdminIcons.back() + "<span>" + esc(ctx.t("Alle Spieler", "All players")) + "</span></a>";
+        return page(ctx, "players", p.name(), "<span class=\"sub-line\">" + sub + "</span><span class=\"sub-line\">" + status + "</span>", backBtn, body);
     }
 
-    private static String eventLabel(Lang l, String type) {
-        return switch (type == null ? "" : type) {
-            case "CREATED" -> t(l, "Erstellt", "Created");
-            case "ENFORCED" -> t(l, "Durchgesetzt", "Enforced");
-            case "REVOKED" -> t(l, "Aufgehoben", "Revoked");
-            default -> type;
-        };
+    private static String timeline(PageCtx ctx, List<ModerationRepository.TimelineEntry> entries) {
+        if (entries.isEmpty()) return empty(ctx.t("Noch keine Einträge", "No entries yet"));
+        StringBuilder sb = new StringBuilder("<ol class=\"timeline\">");
+        for (var e : entries) {
+            String tone = switch (e.kind()) {
+                case "BAN", "ENFORCED", "KICK" -> "danger";
+                case "WARN", "MUTE" -> "warn";
+                case "UNBAN", "UNMUTE" -> "ok";
+                default -> "quiet";
+            };
+            String title = switch (e.kind()) {
+                case "BAN" -> ctx.t("Gebannt", "Banned") + (e.extra() == null ? " · " + ctx.t("permanent", "permanent") : "");
+                case "ENFORCED" -> ctx.t("Bann vom Server durchgesetzt", "Ban enforced by server");
+                case "UNBAN" -> ctx.t("Bann aufgehoben", "Ban revoked");
+                case "WARN" -> ctx.t("Verwarnt", "Warned");
+                case "MUTE" -> ctx.t("Stummgeschaltet", "Muted") + (e.extra() == null ? " · " + ctx.t("bis auf Weiteres", "until further notice") : "");
+                case "UNMUTE" -> ctx.t("Stummschaltung aufgehoben", "Unmuted");
+                case "KICK" -> ctx.t("Gekickt", "Kicked");
+                case "MESSAGE" -> ctx.t("Nachricht erhalten", "Received a message");
+                case "NOTE" -> ctx.t("Notiz", "Note");
+                case "NAME" -> ctx.t("Name geändert zu ", "Name changed to ") + e.text();
+                default -> e.kind();
+            };
+            String until = e.extra() != null && ("BAN".equals(e.kind()) || "MUTE".equals(e.kind()))
+                    ? " <span class=\"muted\">" + esc(ctx.t("bis ", "until ")) + time(e.extra(), false) + "</span>" : "";
+            String text = "NAME".equals(e.kind()) || e.text() == null || e.text().isBlank() ? "" : "<p class=\"tl-text\">" + esc(e.text()) + "</p>";
+            sb.append("<li class=\"tl tl-").append(tone).append("\"><div class=\"tl-head\"><span class=\"tl-title\">").append(esc(title)).append(until)
+                    .append("</span><span class=\"tl-meta\">").append(e.actor() == null ? "" : esc(e.actor()) + " · ").append(time(e.atIso(), false))
+                    .append("</span></div>").append(text).append("</li>");
+        }
+        return sb.append("</ol>").toString();
     }
 
-    private static String moderation(PageCtx ctx, String xuid, boolean hasActiveBan) {
+    private static String banForm(PageCtx ctx, String xuid, boolean hasActiveBan, Extras x) {
         if (hasActiveBan) {
             if (!ctx.can("bans.unban")) return empty(ctx.t("Dir fehlt das Recht, Bans aufzuheben", "You may not revoke bans"));
             return """
@@ -332,30 +399,104 @@ public final class AdminPagesGame {
                     esc(ctx.t("Bann aufheben", "Revoke ban")));
         }
         if (!ctx.can("bans.ban")) return empty(ctx.t("Dir fehlt das Recht zu bannen", "You may not ban players"));
+
+        StringBuilder opts = new StringBuilder("<option value=\"\">" + esc(ctx.t("Ohne Vorlage", "No template")) + "</option>");
+        for (var t : x.templates()) {
+            opts.append("<option value=\"").append(t.id()).append("\">").append(esc(t.name())).append("</option>");
+        }
+        String templateField = x.templates().isEmpty() ? "" : field(ctx.t("Vorlage", "Template"),
+                "<select class=\"input\" name=\"templateId\" data-template-select>" + opts + "</select>",
+                ctx.t("Grund und Dauer kommen aus der Vorlage und steigen bei Wiederholung", "Reason and duration come from the template and escalate on repeat"));
+
+        long unbannedAlts = x.alts().stream().filter(a -> !a.banned()).count();
+        String altBox = !ctx.can("players.alts") ? "" : """
+            <label class="check"><input type="checkbox" name="withIdentifiers" value="1"><span>%s</span></label>
+            %s
+            """.formatted(
+                esc(ctx.t("IP und Gerät mitbannen", "Also ban IP and device")),
+                unbannedAlts == 0 ? "" : "<label class=\"check\"><input type=\"checkbox\" name=\"withAlts\" value=\"1\"><span>"
+                        + esc(ctx.t(unbannedAlts + " Zweitaccount(s) mitbannen", "Also ban " + unbannedAlts + " alt account(s)")) + "</span></label>");
+
         return """
             <form class="stack" method="post" action="/admin/player/ban" data-confirm="%s">
               <input type="hidden" name="xuid" value="%s">
               %s
               %s
-              <div class="chips" role="group" aria-label="%s">
-                <button type="button" class="chip" data-hours="1">1 h</button>
-                <button type="button" class="chip" data-hours="24">24 h</button>
-                <button type="button" class="chip" data-hours="168">7 d</button>
-                <button type="button" class="chip" data-hours="720">30 d</button>
-                <button type="button" class="chip" data-hours="">%s</button>
+              <div class="stack" data-manual-duration>
+                %s
+                <div class="chips" role="group" aria-label="%s">
+                  <button type="button" class="chip" data-hours="1">1 h</button>
+                  <button type="button" class="chip" data-hours="24">24 h</button>
+                  <button type="button" class="chip" data-hours="168">7 d</button>
+                  <button type="button" class="chip" data-hours="720">30 d</button>
+                  <button type="button" class="chip" data-hours="">%s</button>
+                </div>
               </div>
+              %s
               <button class="btn btn-danger" type="submit">%s</button>
             </form>
             """.formatted(
                 esc(ctx.t("Spieler wirklich bannen?", "Really ban this player?")),
                 esc(xuid),
-                field(ctx.t("Grund", "Reason"), "<input class=\"input\" name=\"reason\" maxlength=\"255\" required>", null),
+                templateField,
+                field(ctx.t("Grund", "Reason"), "<input class=\"input\" name=\"reason\" maxlength=\"255\" data-reason-input required>",
+                        x.templates().isEmpty() ? null : ctx.t("Mit Vorlage optional, wird angehängt", "Optional with a template, gets appended")),
                 field(ctx.t("Dauer in Stunden", "Duration in hours"),
                         "<input class=\"input\" type=\"number\" name=\"hours\" min=\"1\" max=\"87600\" inputmode=\"numeric\" data-hours-input>",
                         ctx.t("Leer lassen für permanent", "Leave empty for permanent")),
                 esc(ctx.t("Schnellauswahl Dauer", "Duration presets")),
                 esc(ctx.t("Permanent", "Permanent")),
+                altBox,
                 esc(ctx.t("Bannen", "Ban player")));
+    }
+
+    private static String warnMuteForms(PageCtx ctx, String xuid, ModerationRepository.Mute mute) {
+        String warn = """
+            <form class="stack" method="post" action="/admin/player/warn">
+              <input type="hidden" name="xuid" value="%s">
+              %s
+              <button class="btn" type="submit">%s</button>
+            </form>
+            """.formatted(esc(xuid),
+                field(ctx.t("Verwarnung", "Warning"), "<input class=\"input\" name=\"reason\" maxlength=\"255\" required>",
+                        ctx.t("Der Spieler sieht sie im Spiel, wenn er online ist", "The player sees it in game if online")),
+                esc(ctx.t("Verwarnen", "Warn")));
+
+        String muteForm;
+        if (mute != null) {
+            muteForm = """
+                <form class="stack" method="post" action="/admin/player/unmute">
+                  <input type="hidden" name="xuid" value="%s">
+                  <p>%s <span class="muted">%s</span></p>
+                  <button class="btn" type="submit">%s</button>
+                </form>
+                """.formatted(esc(xuid), esc(mute.reason()),
+                    mute.expiresIso() == null ? esc(ctx.t("bis auf Weiteres", "until further notice")) : esc(ctx.t("bis ", "until ")) + time(mute.expiresIso(), false),
+                    esc(ctx.t("Stummschaltung aufheben", "Unmute")));
+        } else {
+            muteForm = """
+                <form class="stack" method="post" action="/admin/player/mute">
+                  <input type="hidden" name="xuid" value="%s">
+                  %s
+                  %s
+                  <div class="chips" role="group" aria-label="%s">
+                    <button type="button" class="chip" data-hours="30">30 min</button>
+                    <button type="button" class="chip" data-hours="60">1 h</button>
+                    <button type="button" class="chip" data-hours="1440">1 d</button>
+                    <button type="button" class="chip" data-hours="">%s</button>
+                  </div>
+                  <button class="btn" type="submit">%s</button>
+                </form>
+                """.formatted(esc(xuid),
+                    field(ctx.t("Grund", "Reason"), "<input class=\"input\" name=\"reason\" maxlength=\"255\" required>", null),
+                    field(ctx.t("Dauer in Minuten", "Duration in minutes"),
+                            "<input class=\"input\" type=\"number\" name=\"minutes\" min=\"1\" max=\"525600\" inputmode=\"numeric\" data-hours-input>",
+                            ctx.t("Leer lassen für bis auf Weiteres", "Leave empty for until further notice")),
+                    esc(ctx.t("Schnellauswahl Dauer", "Duration presets")),
+                    esc(ctx.t("Unbegrenzt", "Unlimited")),
+                    esc(ctx.t("Stummschalten", "Mute")));
+        }
+        return warn + "<hr>" + muteForm;
     }
 
     private static String liveActions(PageCtx ctx, PlayerView p) {

@@ -5,6 +5,9 @@ Central ban management, player stats and live presence for a network of Minecraf
 - Game servers report presence, stats, metrics and their own bans, and receive ban changes and commands (kick, message, broadcast).
 - Admins work in a web panel: players, bans, server performance, users, roles, game servers and an audit log.
 - Changes reach game servers instantly over a push channel; polling keeps working as a fallback.
+- Moderation beyond bans: warnings, mutes, notes, ban templates with escalation, alt-account detection, a timeline per player.
+- Players can appeal bans on a public page; the team decides in the panel.
+- Operations: server alerts (low TPS, server silent), scheduled announcements, restart and ban reload per server, Discord webhook, 2FA for admins.
 
 ## Requirements
 
@@ -51,6 +54,10 @@ Console commands: `stop`, `resetroot <newPassword>`.
 | `BB_SERVER_NAME` | `admin.serverName` | `MyServer` |
 | `BB_ROOT_PASSWORD_HASH` | `admin.rootPasswordHash` | empty: random password on first start |
 | `BB_BROADCAST_PREFIX` | `admin.broadcastPrefix` | `§8[§bBackendBridge§8] §r` |
+| `BB_DISCORD_WEBHOOK` | `features.discordWebhookUrl` | empty: no Discord messages |
+| `BB_PUBLIC_API` | `features.publicApi` | `false` |
+| `BB_APPEALS` | `features.appeals` | `true` |
+| `BB_IP_RETENTION_DAYS` | `features.ipRetentionDays` | `90` |
 
 Generate a password hash: `java -cp target/BackendBridge-1.0-SNAPSHOT.jar org.backendbridge.PrintPasswordHash <password>`.
 
@@ -73,6 +80,7 @@ Once every server has its own token, remove the shared one.
 | POST | `/api/server/bans/report` | `{"serverKey":"lobby","ban":{"xuid":"…","reason":"…","durationSeconds":86400,"ip":"…","hwid":"…"}}` |
 | GET | `/api/server/commands/poll?serverKey=…&sinceId=0` | Open commands (`KICK`, `MESSAGE`, `BROADCAST`, …) |
 | POST | `/api/server/commands/ack` | `{"serverKey":"lobby","id":42}` |
+| GET | `/api/server/mutes/active` | Active mutes: `{"mutes":[{"xuid":"…","reason":"…","createdAt":"…","expiresAt":null}]}` |
 | GET | `/api/server/events?serverKey=…` | Push channel, see below |
 
 Request bodies are limited to 1 MB. Name a player only when you know it: a presence or stats entry without `name` keeps the stored name.
@@ -83,10 +91,37 @@ Request bodies are limited to 1 MB. Name a player only when you know it: a prese
 
 - `commands`: new commands are waiting, call `commands/poll` now
 - `bans`: bans changed, call `bans/changes` now
+- `mutes`: mutes changed, call `mutes/active` now
 - a keep-alive comment every 15 seconds; the connection also counts as "last seen"
 
 The events are hints only, the data still comes from the endpoints above. A plugin that keeps polling works as before.
 In the admin panel, *Servers* shows per server whether it is connected via push.
+
+### What a plugin has to handle
+
+Commands from `commands/poll` (`payloadJson` is a JSON string). Acknowledge each one with `commands/ack`.
+
+| `cmdType` | Payload | Expected behavior |
+|---|---|---|
+| `KICK` | `{"xuid","reason"}` | kick the player |
+| `MESSAGE` | `{"xuid","message"}` | private message |
+| `BROADCAST` | `{"message"}` | message to every player |
+| `WARN` | `{"xuid","reason"}` | show the warning to the player (title or chat) |
+| `MUTE` | `{"xuid","reason","expiresAt"}` | block chat until `expiresAt` (`null` = until unmuted) |
+| `UNMUTE` | `{"xuid"}` | allow chat again |
+| `REFRESH_BANS` | `{}` | load `bans/changes` from the beginning |
+| `SHUTDOWN` | `{"reason"}` | stop the server; the host restarts it |
+
+`bans/changes` entries carry `targets`: `[{"type":"IP","value":"…"},{"type":"HWID","value":"…"}]`.
+A player whose IP or device matches an active ban target should be refused as well (alt-account bans).
+On start, a plugin loads `mutes/active` once and then follows the `mutes` push event.
+
+## Public endpoints
+
+Without login, each one can be switched off:
+
+- `/appeal` (`features.appeals`): banned players appeal with their gamertag or XUID and get a code to check the decision at `/appeal/status?code=…`. At most 5 appeals per IP and hour, one open appeal per ban.
+- `/api/public/bans` and `/api/public/leaderboard?by=playtime|kills|deaths&limit=10` (`features.publicApi`): JSON for your website, with CORS. Contains player names only, never XUID, IP or device.
 
 ## Admin panel
 
@@ -103,6 +138,15 @@ Open `http://<host>:8080/admin/`. Pages appear in the navigation only with the m
 | Users | `users.manage` |
 | Roles and permissions | `roles.manage` |
 | Audit log | `audit.view` |
+| Alt accounts, ban IP/device and alts | `players.alts` |
+| Warn, mute, notes | `players.moderate` |
+| Ban templates | `bans.templates` |
+| Decide appeals (accepting also needs `bans.unban`) | `bans.appeals` |
+| Announcements | `broadcasts.manage` |
+
+Ban templates hold a reason and duration steps in hours, e.g. `24, 168, 0`: the first ban with this template lasts 24 h, the second 7 days, every further one is permanent.
+
+Server alerts open when a server has not reported for 2 minutes (only servers active in the last 24 h) or its last three TPS values average below 15. They show in the panel and go to Discord.
 
 Security in short:
 
@@ -112,6 +156,9 @@ Security in short:
 - Form posts from other sites are rejected (`Sec-Fetch-Site` / `Origin`). Logout is a POST.
 - Strict Content Security Policy: no inline scripts or styles, no external resources.
 - `root` can only be reset from the console, not from the panel.
+- Optional 2FA per admin (TOTP, any authenticator app) under *Account*. Lost phone: console command `reset2fa <user>`.
+- IP and device id of players inactive for `ipRetentionDays` are deleted automatically, as are IP/device targets of old bans.
+- The database connection always runs in UTC, so ban end times do not shift with the server's time zone.
 
 Run it behind a TLS-terminating reverse proxy in production.
 
@@ -121,7 +168,7 @@ Run it behind a TLS-terminating reverse proxy in production.
 ./mvnw test
 ```
 
-`UnitTests` run without a database. `EndToEndTest` starts MySQL 9.7 in Docker (Testcontainers) and goes through migration, login, permissions, bans, tokens and the push channel. Without Docker it is skipped.
+`UnitTests` run without a database. `EndToEndTest` starts MySQL 9.7 in Docker (Testcontainers) and covers migration, login with 2FA, permissions, bans with templates and alts, mutes, appeals, alerts, announcements, tokens and the push channel. Without Docker it is skipped.
 
 Layout:
 

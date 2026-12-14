@@ -63,7 +63,7 @@ public final class AdminPagesAuth {
 
     // ---------------------------------------------------------------- Konto
 
-    public static String account(PageCtx ctx, String roleName, String err) {
+    public static String account(PageCtx ctx, String roleName, String err, String twoFactorHtml) {
         String body = "<div class=\"split\"><div class=\"split-main\">"
                 + card(ctx.t("Passwort ändern", "Change password"), null, """
                     %s
@@ -83,6 +83,7 @@ public final class AdminPagesAuth {
                         field(ctx.t("Neues Passwort wiederholen", "Repeat new password"),
                                 "<input class=\"input\" type=\"password\" name=\"newPassword2\" minlength=\"8\" autocomplete=\"new-password\" required>", null),
                         esc(ctx.t("Passwort ändern", "Change password"))))
+                + twoFactorHtml
                 + "</div><div class=\"split-side\">"
                 + card(ctx.t("Angemeldet als", "Signed in as"), null, """
                     <div class="who who-lg"><span class="avatar avatar-lg">%s</span><span><span class="who-name">%s</span><span class="who-id">%s</span></span></div>
@@ -100,7 +101,8 @@ public final class AdminPagesAuth {
             rows.append("<tr><td><span class=\"who\"><span class=\"avatar\">").append(esc(initials(u.username()))).append("</span>")
                     .append("<span><span class=\"who-name\">").append(esc(u.username())).append("</span>")
                     .append("<span class=\"who-id mono\">#").append(u.id()).append("</span></span></span></td>")
-                    .append("<td>").append(esc(u.roleName())).append(u.isProtected() ? " <span class=\"tag\">" + esc(ctx.t("Geschützt", "Protected")) + "</span>" : "").append("</td>")
+                    .append("<td>").append(esc(u.roleName())).append(u.isProtected() ? " <span class=\"tag\">" + esc(ctx.t("Geschützt", "Protected")) + "</span>" : "")
+                    .append(u.twoFactor() ? " <span class=\"tag\">2FA</span>" : "").append("</td>")
                     .append("<td><span class=\"status\">").append(u.active() ? dot("on") + esc(ctx.t("Aktiv", "Active")) : dot("off") + "<span class=\"muted\">" + esc(ctx.t("Deaktiviert", "Disabled")) + "</span>").append("</span></td></tr>");
         }
 
@@ -202,8 +204,8 @@ public final class AdminPagesAuth {
 
     /** {@code newToken}: frisch erzeugtes Token, wird genau einmal angezeigt. */
     public static String servers(PageCtx ctx, List<ServersRepository.ServerRow> servers, Map<String, Integer> pushConnections,
-                                 String newTokenFor, String newToken, boolean sharedTokenActive) {
-        StringBuilder out = new StringBuilder();
+                                 String newTokenFor, String newToken, boolean sharedTokenActive, String alertsHtml) {
+        StringBuilder out = new StringBuilder(alertsHtml);
 
         if (newToken != null) {
             out.append(card(ctx.t("Neues Token für ", "New token for ") + newTokenFor, null, """
@@ -239,6 +241,12 @@ public final class AdminPagesAuth {
                 rows.append("<form method=\"post\" action=\"/admin/servers/revoke\" data-confirm=\"").append(esc(ctx.t("Token sperren? Der Server kann sich dann nur noch mit dem gemeinsamen Token anmelden.", "Revoke token? The server can then only use the shared token."))).append("\">")
                         .append("<input type=\"hidden\" name=\"serverKey\" value=\"").append(key).append("\"><button class=\"btn btn-sm btn-ghost\" type=\"submit\">").append(esc(ctx.t("Sperren", "Revoke"))).append("</button></form>");
             }
+            if (ctx.can("server.commands")) {
+                rows.append(commandButton(key, "REFRESH_BANS", ctx.t("Bans neu laden", "Reload bans"), null))
+                        .append(commandButton(key, "SHUTDOWN", ctx.t("Neu starten", "Restart"),
+                                ctx.t("Server " + s.serverKey() + " wirklich neu starten? Alle Spieler werden getrennt.",
+                                        "Really restart " + s.serverKey() + "? Every player gets disconnected.")));
+            }
             rows.append("</td></tr>");
         }
 
@@ -262,6 +270,12 @@ public final class AdminPagesAuth {
                 "The shared token from backend.yml is still active. Remove it once every server has its own token.")
                 : ctx.t("Jeder Server meldet sich mit seinem eigenen Token an", "Every server signs in with its own token"));
         return page(ctx, "servers", ctx.t("Server", "Servers"), sub, "", out.toString());
+    }
+
+    private static String commandButton(String key, String cmd, String label, String confirm) {
+        return "<form method=\"post\" action=\"/admin/servers/command\"" + (confirm == null ? "" : " data-confirm=\"" + esc(confirm) + "\"") + ">"
+                + "<input type=\"hidden\" name=\"serverKey\" value=\"" + key + "\"><input type=\"hidden\" name=\"cmd\" value=\"" + cmd + "\">"
+                + "<button class=\"btn btn-sm btn-ghost\" type=\"submit\">" + esc(label) + "</button></form>";
     }
 
     private static String iso(Timestamp ts) {

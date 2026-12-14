@@ -30,7 +30,15 @@ public final class AdminAuth {
     private static final Duration SESSION_TTL = Duration.ofHours(12);
 
     /** Ergebnis eines Login-Versuchs. */
-    public enum LoginResult { OK, BAD_CREDENTIALS, THROTTLED }
+    public enum LoginResult { OK, BAD_CREDENTIALS, THROTTLED, NEEDS_CODE }
+
+    private static final String PENDING_COOKIE = "bb_2fa";
+    private static final Duration PENDING_TTL = Duration.ofMinutes(5);
+
+    /** Passwort war richtig, der 2FA-Code fehlt noch. Lebt nur im Speicher und nur 5 Minuten. */
+    private record Pending(String username, String secret, long expiresAt, int[] attempts) {}
+
+    private final Map<String, Pending> pending = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * Cache pro Anfrage. Bewusst nicht HttpExchange.setAttribute: das schreibt im JDK-Server in den
@@ -132,13 +140,15 @@ public final class AdminAuth {
 
         try (Connection c = db.getConnection()) {
             boolean ok;
+            String totp = null;
             try (PreparedStatement ps = c.prepareStatement(
-                    "SELECT password_hash, disabled_at FROM web_users WHERE username=? LIMIT 1")) {
+                    "SELECT password_hash, disabled_at, totp_secret FROM web_users WHERE username=? LIMIT 1")) {
                 ps.setString(1, u);
                 try (ResultSet rs = ps.executeQuery()) {
                     ok = rs.next()
                             && rs.getTimestamp("disabled_at") == null
                             && PasswordUtil.verifyPbkdf2(password, rs.getString("password_hash"));
+                    if (ok) totp = rs.getString("totp_secret");
                 }
             }
 
@@ -149,21 +159,59 @@ public final class AdminAuth {
             }
             perUser.reset(userKey);
 
-            String token = newToken();
-            try (PreparedStatement ps = c.prepareStatement(
-                    "INSERT INTO web_sessions(token_hash, username, expires_at) VALUES(?, ?, ?)")) {
-                ps.setString(1, ServerAuth.sha256Hex(token));
-                ps.setString(2, u);
-                ps.setTimestamp(3, Timestamp.from(Instant.now().plus(SESSION_TTL)));
-                ps.executeUpdate();
+            if (totp != null) {
+                String p = newToken();
+                pending.put(ServerAuth.sha256Hex(p), new Pending(u, totp, System.currentTimeMillis() + PENDING_TTL.toMillis(), new int[1]));
+                setCookie(ex, PENDING_COOKIE, p, true, (int) PENDING_TTL.toSeconds());
+                return LoginResult.NEEDS_CODE;
             }
-            setCookie(ex, COOKIE_NAME, token, true, (int) SESSION_TTL.toSeconds());
-            forget(ex);
+            createSession(ex, c, u);
             return LoginResult.OK;
         } catch (Exception e) {
             System.err.println("[BackendBridgeService] Login failed with error: " + e.getMessage());
             return LoginResult.BAD_CREDENTIALS;
         }
+    }
+
+    /** Zweiter Schritt bei aktivierter 2FA. Nach 5 falschen Codes muss das Passwort erneut eingegeben werden. */
+    public LoginResult verifyCode(HttpExchange ex, String code) {
+        String p = cookie(ex, PENDING_COOKIE);
+        Pending pd = p == null ? null : pending.get(ServerAuth.sha256Hex(p));
+        if (pd == null || pd.expiresAt() < System.currentTimeMillis()) return LoginResult.THROTTLED;
+        if (!Totp.verify(pd.secret(), code, Instant.now().getEpochSecond())) {
+            synchronized (pd) {
+                if (++pd.attempts()[0] >= 5) pending.remove(ServerAuth.sha256Hex(p));
+            }
+            return LoginResult.BAD_CREDENTIALS;
+        }
+        pending.remove(ServerAuth.sha256Hex(p));
+        setCookie(ex, PENDING_COOKIE, "", true, 0);
+        try (Connection c = db.getConnection()) {
+            createSession(ex, c, pd.username());
+            return LoginResult.OK;
+        } catch (Exception e) {
+            System.err.println("[BackendBridgeService] Session creation failed: " + e.getMessage());
+            return LoginResult.BAD_CREDENTIALS;
+        }
+    }
+
+    public boolean hasPendingCode(HttpExchange ex) {
+        String p = cookie(ex, PENDING_COOKIE);
+        Pending pd = p == null ? null : pending.get(ServerAuth.sha256Hex(p));
+        return pd != null && pd.expiresAt() >= System.currentTimeMillis();
+    }
+
+    private void createSession(HttpExchange ex, Connection c, String username) throws Exception {
+        String token = newToken();
+        try (PreparedStatement ps = c.prepareStatement(
+                "INSERT INTO web_sessions(token_hash, username, expires_at) VALUES(?, ?, ?)")) {
+            ps.setString(1, ServerAuth.sha256Hex(token));
+            ps.setString(2, username);
+            ps.setTimestamp(3, Timestamp.from(Instant.now().plus(SESSION_TTL)));
+            ps.executeUpdate();
+        }
+        setCookie(ex, COOKIE_NAME, token, true, (int) SESSION_TTL.toSeconds());
+        forget(ex);
     }
 
     public void logout(HttpExchange ex) {
@@ -192,6 +240,8 @@ public final class AdminAuth {
 
     /** Wird vom Hintergrund-Job aufgerufen. */
     public void sweep() {
+        long now = System.currentTimeMillis();
+        pending.values().removeIf(pd -> pd.expiresAt() < now);
         perIp.sweep();
         perUser.sweep();
         try (Connection c = db.getConnection();

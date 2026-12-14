@@ -66,10 +66,30 @@ public final class BansRepository {
             }
         }
 
+        attachTargets(changes);
+
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("serverTime", Instant.now().toString());
         out.put("changes", changes);
         return Json.write(out);
+    }
+
+    /** Ergänzt je Bann seine IP- und Geräte-Ziele, damit der Spielserver auch Zweitaccounts abweisen kann. */
+    private void attachTargets(List<Map<String, Object>> changes) throws Exception {
+        if (changes.isEmpty()) return;
+        Map<Long, List<Map<String, String>>> byBan = new LinkedHashMap<>();
+        for (Map<String, Object> ch : changes) byBan.put((Long) ch.get("banId"), new ArrayList<>());
+        String in = String.join(",", java.util.Collections.nCopies(byBan.size(), "?"));
+        try (Connection c = db.getConnection();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT ban_id, target_type, target_value FROM ban_targets WHERE target_type IN ('IP','HWID') AND ban_id IN (" + in + ")")) {
+            int i = 1;
+            for (Long id : byBan.keySet()) ps.setLong(i++, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) byBan.get(rs.getLong(1)).add(Map.of("type", rs.getString(2), "value", rs.getString(3)));
+            }
+        }
+        for (Map<String, Object> ch : changes) ch.put("targets", byBan.get((Long) ch.get("banId")));
     }
 
     private static String iso(Timestamp ts) {
@@ -153,6 +173,8 @@ public final class BansRepository {
 
         LiveBus.publishInvalidate("bans", "players");
         LiveBus.publishToAllServers("bans");
+        org.backendbridge.Discord.send("Bann von " + serverKey, xuid + ": " + reason
+                + (durationSeconds == null || durationSeconds <= 0 ? " (permanent)" : " (" + (durationSeconds / 3600) + " h)"), org.backendbridge.Discord.RED);
     }
 
     static void insertTarget(Connection c, long banId, String type, String value) throws Exception {

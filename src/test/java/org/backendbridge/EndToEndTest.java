@@ -1,6 +1,7 @@
 package org.backendbridge;
 
 import org.backendbridge.repo.*;
+import org.backendbridge.repo.ModerationRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -47,7 +48,8 @@ class EndToEndTest {
                 new AppConfig.Web("127.0.0.1", 0),
                 new AppConfig.DbCfg(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()),
                 new AppConfig.ServerAuthCfg(true, SHARED),
-                new AppConfig.AdminCfg("TestNet", PasswordUtil.hashPbkdf2(ROOT_PW), "[BB] ")
+                new AppConfig.AdminCfg("TestNet", PasswordUtil.hashPbkdf2(ROOT_PW), "[BB] "),
+                new AppConfig.Features("", true, true, 90)
         );
         db = new Db(cfg.db());
         db.migrate();
@@ -65,12 +67,25 @@ class EndToEndTest {
         base = "http://127.0.0.1:" + http.port();
     }
 
+    static ModerationRepository moderation;
+    static OperationsRepository ops;
+    static UsersRepository usersRepo;
+
     static HttpApiServer start(AppConfig cfg, ServerAuth serverAuth, ServersRepository servers, UsersRepository users) throws Exception {
         MetricsRepository metrics = new MetricsRepository(db);
+        CommandsRepository commands = new CommandsRepository(db);
+        AuditRepository audit = new AuditRepository(db);
+        ModerationRepository mod = new ModerationRepository(db, commands, audit);
+        AdminRepository admin = new AdminRepository(db, cfg.admin().serverName(), cfg.admin().broadcastPrefix(), users, metrics, mod);
+        OperationsRepository o = new OperationsRepository(db, admin, audit);
         HttpApiServer s = new HttpApiServer(cfg, db, serverAuth, new AdminAuth(db),
                 new StatsRepository(db), new BansRepository(db, 500), metrics, new PresenceRepository(db),
-                new CommandsRepository(db), servers,
-                new AdminRepository(db, cfg.admin().serverName(), cfg.admin().broadcastPrefix(), users, metrics));
+                commands, servers, admin, mod, new AppealsRepository(db, admin, audit), o, users);
+        if (moderation == null) {
+            moderation = mod;
+            ops = o;
+            usersRepo = users;
+        }
         s.start();
         return s;
     }
@@ -126,7 +141,7 @@ class EndToEndTest {
     void everyAdminPageRendersWithSecurityHeaders() throws Exception {
         HttpClient c = loggedInRoot();
         for (String p : new String[]{"/admin/players", "/admin/bans", "/admin/stats", "/admin/users", "/admin/roles",
-                "/admin/audit", "/admin/account", "/admin/servers", "/admin/player?xuid=nobody"}) {
+                "/admin/audit", "/admin/account", "/admin/servers", "/admin/player?xuid=nobody", "/admin/appeals", "/admin/broadcasts"}) {
             HttpResponse<String> r = get(c, p);
             assertEquals(200, r.statusCode(), p);
             assertTrue(r.body().contains("/admin/assets/app.css?v="), p);
@@ -259,7 +274,7 @@ class EndToEndTest {
         HttpClient c = loggedInRoot();
         AppConfig cfg = new AppConfig(new AppConfig.Web("127.0.0.1", 0),
                 new AppConfig.DbCfg(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()),
-                new AppConfig.ServerAuthCfg(true, SHARED), new AppConfig.AdminCfg("TestNet", "", ""));
+                new AppConfig.ServerAuthCfg(true, SHARED), new AppConfig.AdminCfg("TestNet", "", ""), AppConfig.Features.DEFAULTS);
         ServerAuth sa = new ServerAuth(cfg.serverAuth(), db);
         HttpApiServer second = start(cfg, sa, new ServersRepository(db, sa), new UsersRepository(db));
         try {
@@ -310,6 +325,200 @@ class EndToEndTest {
             ServerAuth sa = new ServerAuth(new AppConfig.ServerAuthCfg(true, ""), legacy);
             assertEquals("old", sa.authenticateToken("plain-old-token").serverKey(), "old plain tokens keep working");
         }
+    }
+
+    // ================================================================ Moderation und Betrieb
+
+    static void presence(String server, String token, String xuid, String name, String ip, String hwid) throws Exception {
+        assertEquals(200, api("POST", "/api/server/presence", token,
+                "{\"serverKey\":\"%s\",\"players\":[{\"xuid\":\"%s\",\"name\":\"%s\",\"online\":true,\"ip\":\"%s\",\"hwid\":\"%s\"}]}"
+                        .formatted(server, xuid, name, ip, hwid)).statusCode());
+    }
+
+    static String openCommands(String server) throws Exception {
+        return api("GET", "/api/server/commands/poll?serverKey=" + server + "&sinceId=0", SHARED, null).body();
+    }
+
+    @Test
+    void altAccountsAreDetectedAndBannedTogetherWithIpAndDevice() throws Exception {
+        presence("lobby", lobbyToken, "main-1", "MainAcc", "10.0.0.7", "dev-77");
+        presence("lobby", lobbyToken, "alt-1", "AltAcc", "10.0.0.7", "dev-other");
+        presence("lobby", lobbyToken, "alt-2", "AltTwo", "10.9.9.9", "dev-77");
+        presence("lobby", lobbyToken, "stranger", "Stranger", "10.1.1.1", "dev-1");
+
+        HttpClient admin = loggedInRoot();
+        String page = get(admin, "/admin/player?xuid=main-1").body();
+        assertTrue(page.contains("AltAcc") && page.contains("AltTwo"), "alts listed");
+        assertFalse(page.contains("Stranger"));
+
+        assertTrue(post(admin, "/admin/player/ban", "xuid=main-1&reason=Hacking&withIdentifiers=1&withAlts=1")
+                .headers().firstValue("Location").orElse("").contains("toastType=success"));
+        assertEquals(3, count("SELECT COUNT(*) FROM bans WHERE xuid IN ('main-1','alt-1','alt-2') AND revoked_at IS NULL"));
+        assertEquals(0, count("SELECT COUNT(*) FROM bans WHERE xuid='stranger'"));
+
+        String changes = api("GET", "/api/server/bans/changes?since=1970-01-01T00:00:00Z", lobbyToken, null).body();
+        assertTrue(changes.contains("\"type\":\"IP\",\"value\":\"10.0.0.7\"") || changes.contains("\"value\":\"10.0.0.7\",\"type\":\"IP\""), "IP target synced");
+
+        // Neuer Account auf dem gebannten Gerät: Hinweis auf Bann-Umgehung
+        presence("lobby", lobbyToken, "evader", "Evader", "10.5.5.5", "dev-77");
+        assertTrue(get(admin, "/admin/player?xuid=evader").body().contains("Bann-Umgehung"));
+    }
+
+    @Test
+    void banTemplatesEscalate() throws Exception {
+        HttpClient admin = loggedInRoot();
+        post(admin, "/admin/bans/templates/create", "name=Spam&reason=Spam+im+Chat&durations=24%2C+168%2C+0");
+        long tpl = count("SELECT id FROM ban_templates WHERE name='Spam'");
+        presence("lobby", lobbyToken, "spammer", "Spammer", "10.2.2.2", "dev-s");
+
+        post(admin, "/admin/player/ban", "xuid=spammer&templateId=" + tpl);
+        // Toleranz 1 min: Java rechnet ein paar Millisekunden vor der Datenbank
+        assertEquals(0, count("SELECT ABS(TIMESTAMPDIFF(SECOND, created_at, expires_at) - 24*3600) DIV 60 FROM bans WHERE xuid='spammer'"),
+                "expiry is 24 h after creation, no time zone shift");
+        post(admin, "/admin/player/unban", "xuid=spammer");
+        post(admin, "/admin/player/ban", "xuid=spammer&templateId=" + tpl + "&reason=wieder");
+        assertEquals(0, count("SELECT ABS(TIMESTAMPDIFF(SECOND, created_at, expires_at) - 168*3600) DIV 60 FROM bans WHERE xuid='spammer' AND revoked_at IS NULL"));
+        assertEquals(1, count("SELECT COUNT(*) FROM bans WHERE xuid='spammer' AND revoked_at IS NULL AND reason='Spam im Chat – wieder'"));
+        post(admin, "/admin/player/unban", "xuid=spammer");
+        post(admin, "/admin/player/ban", "xuid=spammer&templateId=" + tpl);
+        assertEquals(1, count("SELECT COUNT(*) FROM bans WHERE xuid='spammer' AND revoked_at IS NULL AND expires_at IS NULL"), "third step is permanent");
+        assertTrue(get(admin, "/admin/bans").body().contains("1 d → 7 d → permanent"));
+    }
+
+    @Test
+    void warnMuteNoteReachServerAndTimeline() throws Exception {
+        presence("lobby", lobbyToken, "chatty", "Chatty", "10.3.3.3", "dev-c");
+        HttpClient admin = loggedInRoot();
+        post(admin, "/admin/player/warn", "xuid=chatty&reason=Caps+Lock");
+        post(admin, "/admin/player/mute", "xuid=chatty&reason=Spam&minutes=30");
+        post(admin, "/admin/player/note", "xuid=chatty&note=Kennt+die+Regeln");
+
+        String cmds = openCommands("lobby");
+        assertTrue(cmds.contains("\"cmdType\":\"WARN\"") && cmds.contains("\"cmdType\":\"MUTE\""), cmds);
+        assertTrue(api("GET", "/api/server/mutes/active", lobbyToken, null).body().contains("\"xuid\":\"chatty\""));
+
+        String page = get(admin, "/admin/player?xuid=chatty").body();
+        assertTrue(page.contains("Verwarnt") && page.contains("Caps Lock") && page.contains("Kennt die Regeln") && page.contains("Stummgeschaltet"));
+
+        post(admin, "/admin/player/unmute", "xuid=chatty");
+        assertFalse(api("GET", "/api/server/mutes/active", lobbyToken, null).body().contains("chatty"));
+        assertTrue(openCommands("lobby").contains("\"cmdType\":\"UNMUTE\""));
+    }
+
+    @Test
+    void appealFlowFromPublicPageToUnban() throws Exception {
+        presence("lobby", lobbyToken, "appealer", "Appealer", "10.4.4.4", "dev-a");
+        HttpClient admin = loggedInRoot();
+        post(admin, "/admin/player/ban", "xuid=appealer&reason=Verdacht");
+
+        HttpClient player = browser();
+        HttpResponse<String> tooShort = post(player, "/appeal", "player=Appealer&message=kurz");
+        assertEquals(400, tooShort.statusCode());
+        HttpResponse<String> ok = post(player, "/appeal", "player=appealer&message=" + "Ich+habe+nicht+gecheatet,+das+war+ein+Lag.");
+        assertEquals(200, ok.statusCode());
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").matcher(ok.body());
+        assertTrue(m.find(), "code shown");
+        String code = m.group();
+        assertEquals(400, post(player, "/appeal", "player=Appealer&message=Noch+ein+zweiter+Einspruch+bitte.").statusCode(), "only one open appeal");
+
+        String list = get(admin, "/admin/appeals").body();
+        assertTrue(list.contains("das war ein Lag"));
+        long id = count("SELECT a.id FROM ban_appeals a JOIN bans b ON b.ban_id=a.ban_id WHERE b.xuid='appealer'");
+        post(admin, "/admin/appeals/decide", "id=" + id + "&decision=accept&note=Okay");
+        assertEquals(0, count("SELECT COUNT(*) FROM bans WHERE xuid='appealer' AND revoked_at IS NULL"));
+
+        String status = get(player, "/appeal/status?code=" + code).body();
+        assertTrue(status.contains("aufgehoben") && status.contains("Okay"));
+        assertEquals(404, get(player, "/appeal/status?code=AAAA-BBBB-CCCC").statusCode());
+    }
+
+    @Test
+    void scheduledBroadcastsRunAndRepeat() throws Exception {
+        HttpClient admin = loggedInRoot();
+        post(admin, "/admin/broadcasts/create", "target=city&message=Event+um+20+Uhr&startIso=2020-01-01T00:00:00Z&interval=60");
+        post(admin, "/admin/broadcasts/create", "target=city&message=Einmalig&startIso=2020-01-01T00:00:00Z");
+        assertTrue(ops.runDue() >= 2);
+        String cmds = api("GET", "/api/server/commands/poll?serverKey=city&sinceId=0", SHARED, null).body();
+        assertTrue(cmds.contains("Event um 20 Uhr") && cmds.contains("Einmalig"));
+        assertEquals(1, count("SELECT COUNT(*) FROM scheduled_broadcasts WHERE message='Event um 20 Uhr' AND next_run_at > CURRENT_TIMESTAMP(3)"), "repeats in the future");
+        assertEquals(0, count("SELECT COUNT(*) FROM scheduled_broadcasts WHERE message='Einmalig'"), "one-shot removed");
+    }
+
+    @Test
+    void serverAlertsOpenAndResolve() throws Exception {
+        try (Connection c = db.getConnection()) {
+            c.createStatement().executeUpdate("INSERT INTO servers(server_key, server_token, last_seen_at) VALUES('quiet', '!revoked', CURRENT_TIMESTAMP(3) - INTERVAL 10 MINUTE)");
+        }
+        ops.checkAlerts();
+        assertEquals(1, count("SELECT COUNT(*) FROM server_alerts WHERE server_key='quiet' AND kind='OFFLINE' AND resolved_at IS NULL"));
+        assertTrue(get(loggedInRoot(), "/admin/servers").body().contains("meldet sich nicht"));
+        try (Connection c = db.getConnection()) {
+            c.createStatement().executeUpdate("UPDATE servers SET last_seen_at=CURRENT_TIMESTAMP(3) WHERE server_key='quiet'");
+        }
+        ops.checkAlerts();
+        assertEquals(0, count("SELECT COUNT(*) FROM server_alerts WHERE server_key='quiet' AND resolved_at IS NULL"));
+    }
+
+    @Test
+    void restartAndRefreshCommandsAreQueued() throws Exception {
+        HttpClient admin = loggedInRoot();
+        post(admin, "/admin/servers/command", "serverKey=city&cmd=SHUTDOWN");
+        post(admin, "/admin/servers/command", "serverKey=city&cmd=REFRESH_BANS");
+        assertTrue(post(admin, "/admin/servers/command", "serverKey=city&cmd=DROP").headers().firstValue("Location").orElse("").contains("toastType=error"));
+        String cmds = api("GET", "/api/server/commands/poll?serverKey=city&sinceId=0", SHARED, null).body();
+        assertTrue(cmds.contains("SHUTDOWN") && cmds.contains("REFRESH_BANS"));
+    }
+
+    @Test
+    void twoFactorLoginRequiresCode() throws Exception {
+        HttpClient root = loggedInRoot();
+        post(root, "/admin/users/create", "username=tfa-user&password=tfa-password-1&roleId=" + roleId("admin"));
+        HttpClient u = browser();
+        post(u, "/admin/login", "username=tfa-user&password=tfa-password-1");
+        assertEquals(200, post(u, "/admin/account/2fa/start", "").statusCode());
+        String secret = usersRepo.totpPending("tfa-user");
+        assertEquals(400, post(u, "/admin/account/2fa/confirm", "code=000000").statusCode());
+        post(u, "/admin/account/2fa/confirm", "code=" + Totp.code(Totp.unbase32(secret), java.time.Instant.now().getEpochSecond() / 30));
+        assertNotNull(usersRepo.totpSecret("tfa-user"));
+
+        HttpClient fresh = browser();
+        assertEquals("/admin/login/2fa", post(fresh, "/admin/login", "username=tfa-user&password=tfa-password-1").headers().firstValue("Location").orElse(""));
+        assertEquals(302, get(fresh, "/admin/players").statusCode(), "not logged in yet");
+        assertEquals(400, post(fresh, "/admin/login/2fa", "code=123456").statusCode());
+        HttpResponse<String> ok = post(fresh, "/admin/login/2fa", "code=" + Totp.code(Totp.unbase32(secret), java.time.Instant.now().getEpochSecond() / 30));
+        assertEquals("/admin/players", ok.headers().firstValue("Location").orElse(""));
+        assertEquals(200, get(fresh, "/admin/players").statusCode());
+    }
+
+    @Test
+    void publicApiShowsNoPersonalIdentifiers() throws Exception {
+        presence("lobby", lobbyToken, "public-1", "PublicPlayer", "10.6.6.6", "dev-p");
+        HttpClient admin = loggedInRoot();
+        post(admin, "/admin/player/ban", "xuid=public-1&reason=Test&withIdentifiers=1");
+        HttpResponse<String> bans = get(browser(), "/api/public/bans");
+        assertEquals(200, bans.statusCode());
+        assertEquals("*", bans.headers().firstValue("Access-Control-Allow-Origin").orElse(""));
+        assertTrue(bans.body().contains("PublicPlayer"));
+        assertFalse(bans.body().contains("public-1") || bans.body().contains("10.6.6.6") || bans.body().contains("dev-p"));
+        assertTrue(get(browser(), "/api/public/leaderboard?by=kills&limit=5").body().contains("\"by\":\"kills\""));
+    }
+
+    @Test
+    void identifiersOfInactivePlayersArePurged() throws Exception {
+        presence("lobby", lobbyToken, "old-1", "Oldie", "10.7.7.7", "dev-o");
+        try (Connection c = db.getConnection()) {
+            c.createStatement().executeUpdate("UPDATE players SET last_seen_at=CURRENT_TIMESTAMP(3) - INTERVAL 200 DAY WHERE xuid='old-1'");
+        }
+        ops.purgeIdentifiers(90);
+        assertEquals(1, count("SELECT COUNT(*) FROM players WHERE xuid='old-1' AND last_ip IS NULL AND last_hwid IS NULL"));
+    }
+
+    @Test
+    void nameHistoryIsKept() throws Exception {
+        presence("lobby", lobbyToken, "renamer", "FirstName", "10.8.8.8", "dev-r");
+        presence("lobby", lobbyToken, "renamer", "SecondName", "10.8.8.8", "dev-r");
+        String page = get(loggedInRoot(), "/admin/player?xuid=renamer").body();
+        assertTrue(page.contains("Frühere Namen") && page.contains("FirstName"));
     }
 
     static long roleId(String key) throws Exception {

@@ -28,8 +28,12 @@ public final class AdminRepository {
     private final UsersRepository usersRepo;
     private final MetricsRepository metricsRepo;
 
-    public AdminRepository(Db db, String serverName, String broadcastPrefix, UsersRepository usersRepo, MetricsRepository metricsRepo) {
+    private final ModerationRepository moderation;
+
+    public AdminRepository(Db db, String serverName, String broadcastPrefix, UsersRepository usersRepo, MetricsRepository metricsRepo,
+                           ModerationRepository moderation) {
         this.db = db;
+        this.moderation = moderation;
         this.serverName = (serverName == null || serverName.isBlank()) ? "MyServer" : serverName;
         this.broadcastPrefix = (broadcastPrefix == null) ? "" : broadcastPrefix;
         this.usersRepo = usersRepo;
@@ -49,7 +53,17 @@ public final class AdminRepository {
     }
 
     public String renderAccountHtml(PageCtx ctx, String err) throws Exception {
-        return AdminPagesAuth.account(ctx, usersRepo.roleNameOf(ctx.username()), err);
+        return renderAccountHtml(ctx, err, false);
+    }
+
+    /** {@code setup}: 2FA-Einrichtung mit QR-Code anzeigen. */
+    public String renderAccountHtml(PageCtx ctx, String err, boolean setup) throws Exception {
+        String u = ctx.username();
+        boolean enabled = usersRepo.totpSecret(u) != null;
+        String pending = setup && !enabled ? usersRepo.totpPending(u) : null;
+        String qr = pending == null ? null : org.backendbridge.adminui.Layout.qrSvg(org.backendbridge.Totp.uri("BackendBridge " + serverName, u, pending));
+        return AdminPagesAuth.account(ctx, usersRepo.roleNameOf(u), err,
+                org.backendbridge.adminui.AdminPagesOps.twoFactorCard(ctx, enabled, pending, qr));
     }
 
     public String renderRolesHtml(PageCtx ctx) throws Exception {
@@ -118,8 +132,15 @@ public final class AdminRepository {
         if (p == null) return AdminPagesGame.playerNotFound(ctx);
 
         AdminPagesGame.BanView ban = loadActiveBan(xuid);
-        List<BanEvent> events = ban != null ? loadBanEvents(ban.banId()) : List.of();
-        return AdminPagesGame.playerDetail(ctx, p, ban, events);
+        AdminPagesGame.Extras extras = new AdminPagesGame.Extras(
+                ctx.can("players.alts") ? moderation.alts(xuid) : List.of(),
+                ctx.can("players.alts") ? moderation.evasion(xuid) : List.of(),
+                moderation.activeMute(xuid),
+                moderation.timeline(xuid),
+                moderation.names(xuid),
+                moderation.templates()
+        );
+        return AdminPagesGame.playerDetail(ctx, p, ban, extras);
     }
 
     private String banRowsHtml(Lang lang) throws Exception {
@@ -155,14 +176,15 @@ public final class AdminRepository {
 
     public String renderBansHtml(PageCtx ctx) throws Exception {
         PlayerCounts n = counts();
-        return AdminPagesGame.bans(ctx, n.total, n.activeBans, n.revokedBans, n.totalBans, banRowsHtml(ctx.lang()));
+        String templates = ctx.can("bans.templates") ? org.backendbridge.adminui.AdminPagesOps.templatesCard(ctx, moderation.templates()) : "";
+        return AdminPagesGame.bans(ctx, n.total, n.activeBans, n.revokedBans, n.totalBans, banRowsHtml(ctx.lang()), templates);
     }
 
-    public String renderServerStatsHtml(PageCtx ctx, String serverKey) throws Exception {
+    public String renderServerStatsHtml(PageCtx ctx, String serverKey, String alertsHtml) throws Exception {
         List<String> keys = loadServerKeys();
         String sk = (serverKey != null && keys.contains(serverKey)) ? serverKey : (keys.isEmpty() ? null : keys.get(0));
         MetricsRepository.Metrics latest = (sk == null) ? null : metricsRepo.loadLatest(sk);
-        return AdminPagesGame.serverStats(ctx, sk, keys, latest);
+        return AdminPagesGame.serverStats(ctx, sk, keys, latest, alertsHtml);
     }
 
     public static int clampAuditLimit(Integer limit) {
@@ -315,15 +337,25 @@ public final class AdminRepository {
     }
 
     public void banPlayerByXuid(String actorUsername, String xuid, String reason, Integer durationHours) throws Exception {
+        banPlayerByXuid(actorUsername, xuid, reason, durationHours, null, false, false);
+    }
+
+    /**
+     * Bannt einen Spieler.
+     *
+     * @param templateId       Vorlage: Grund und Dauer kommen aus ihr, die Dauer steigt mit jedem weiteren Bann
+     *                         (ein zusätzlicher {@code reason} wird angehängt)
+     * @param withIdentifiers  IP und Gerät des Spielers mitbannen
+     * @param withAlts         alle Accounts mit derselben IP oder demselben Gerät ebenfalls bannen
+     */
+    public void banPlayerByXuid(String actorUsername, String xuid, String reason, Integer durationHours,
+                                Long templateId, boolean withIdentifiers, boolean withAlts) throws Exception {
         if (xuid == null || xuid.isBlank()) throw new IllegalArgumentException("xuid missing");
         String x = xuid.trim();
-        String r = (reason == null || reason.isBlank()) ? "No reason" : reason.trim();
-        if (r.length() > 255) r = r.substring(0, 255);
-
-        Timestamp expiresAt = null;
-        if (durationHours != null && durationHours > 0) {
-            expiresAt = Timestamp.from(Instant.now().plusSeconds(durationHours * 3600L));
-        }
+        String r;
+        Integer hours = durationHours;
+        Long tpl = null;
+        String stepInfo = "";
 
         try (Connection c = db.getConnection()) {
             c.setAutoCommit(false);
@@ -335,16 +367,29 @@ public final class AdminRepository {
                     throw new IllegalArgumentException("player already has an active ban");
                 }
 
+                if (templateId != null) {
+                    ModerationRepository.ResolvedTemplate t = moderation.resolve(c, templateId, x);
+                    tpl = t.id();
+                    hours = t.hours();
+                    r = t.reason() + (reason == null || reason.isBlank() ? "" : " – " + reason.trim());
+                    stepInfo = ", step " + t.step();
+                } else {
+                    r = (reason == null || reason.isBlank()) ? "No reason" : reason.trim();
+                }
+                if (r.length() > 255) r = r.substring(0, 255);
+                Timestamp expiresAt = (hours != null && hours > 0) ? Timestamp.from(Instant.now().plusSeconds(hours * 3600L)) : null;
+
                 long banId;
                 try (PreparedStatement ps = c.prepareStatement(
-                        "INSERT INTO bans(xuid, reason, created_at, expires_at, revoked_at, updated_at, actor_type, actor_username, actor_server_key) " +
-                                "VALUES(?, ?, CURRENT_TIMESTAMP(3), ?, NULL, CURRENT_TIMESTAMP(3), 'WEB', ?, NULL)",
+                        "INSERT INTO bans(xuid, reason, created_at, expires_at, revoked_at, updated_at, actor_type, actor_username, actor_server_key, template_id) " +
+                                "VALUES(?, ?, CURRENT_TIMESTAMP(3), ?, NULL, CURRENT_TIMESTAMP(3), 'WEB', ?, NULL, ?)",
                         java.sql.Statement.RETURN_GENERATED_KEYS
                 )) {
                     ps.setString(1, x);
                     ps.setString(2, r);
                     ps.setTimestamp(3, expiresAt);
                     ps.setString(4, actorUsername);
+                    ps.setObject(5, tpl);
                     ps.executeUpdate();
                     try (ResultSet keys = ps.getGeneratedKeys()) {
                         if (!keys.next()) throw new IllegalStateException("ban_id missing");
@@ -352,8 +397,19 @@ public final class AdminRepository {
                     }
                 }
                 BansRepository.insertTarget(c, banId, "XUID", x);
+                if (withIdentifiers) {
+                    try (PreparedStatement ps = c.prepareStatement("SELECT last_ip, last_hwid FROM players WHERE xuid=?")) {
+                        ps.setString(1, x);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            if (rs.next()) {
+                                if (rs.getString(1) != null) BansRepository.insertTarget(c, banId, "IP", rs.getString(1));
+                                if (rs.getString(2) != null) BansRepository.insertTarget(c, banId, "HWID", rs.getString(2));
+                            }
+                        }
+                    }
+                }
                 BansRepository.insertEvent(c, banId, "CREATED", "WEB", actorUsername, null,
-                        durationHours == null ? "permanent" : durationHours + "h");
+                        (hours == null ? "permanent" : hours + "h") + stepInfo + (withIdentifiers ? ", ip+device" : ""));
                 c.commit();
             } catch (Exception e) {
                 c.rollback();
@@ -363,9 +419,43 @@ public final class AdminRepository {
             }
         }
 
-        audit(actorUsername, "players.ban", "xuid=" + safe(x) + ", hours=" + durationHours + ", reason=" + safe(r));
+        audit(actorUsername, "players.ban", "xuid=" + safe(x) + ", hours=" + hours + stepInfo + ", reason=" + safe(r));
         LiveBus.publishInvalidate("bans", "players", "audit");
         LiveBus.publishToAllServers("bans");
+        org.backendbridge.Discord.send("Bann: " + playerName(x), r + "\n" + (hours == null ? "Permanent" : hours + " h") + " · von " + actorUsername,
+                org.backendbridge.Discord.RED);
+
+        if (withAlts) {
+            for (ModerationRepository.Alt alt : moderation.alts(x)) {
+                if (alt.banned()) continue;
+                try {
+                    banPlayerByXuid(actorUsername, alt.xuid(), (reason == null ? "" : reason) + " (Zweitaccount von " + x + ")",
+                            hours, templateId, withIdentifiers, false);
+                } catch (IllegalArgumentException alreadyBanned) {
+                    // gleichzeitig gebannt, nichts zu tun
+                }
+            }
+        }
+    }
+
+    private String playerName(String xuid) {
+        try (Connection c = db.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT last_name FROM players WHERE xuid=?")) {
+            ps.setString(1, xuid);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getString(1) != null ? rs.getString(1) : xuid;
+            }
+        } catch (Exception e) {
+            return xuid;
+        }
+    }
+
+    /** SHUTDOWN (Neustart) oder REFRESH_BANS an einen Server. */
+    public void serverCommand(String actorUsername, String serverKey, String cmdType) throws Exception {
+        if (!"SHUTDOWN".equals(cmdType) && !"REFRESH_BANS".equals(cmdType)) throw new IllegalArgumentException("unknown command");
+        if (serverKey == null || !loadServerKeys().contains(serverKey.trim())) throw new IllegalArgumentException("server not found");
+        queueServerCommand(serverKey.trim(), cmdType, Map.of("reason", "SHUTDOWN".equals(cmdType) ? "Restart by admin" : "Refresh"));
+        audit(actorUsername, "servers.command", "serverKey=" + safe(serverKey) + ", cmd=" + cmdType);
     }
 
     public void unbanPlayerByXuid(String actorUsername, String xuid) throws Exception {
@@ -405,6 +495,7 @@ public final class AdminRepository {
         audit(actorUsername, "players.unban", "xuid=" + safe(x));
         LiveBus.publishInvalidate("bans", "players", "audit");
         LiveBus.publishToAllServers("bans");
+        org.backendbridge.Discord.send("Bann aufgehoben: " + playerName(x), "von " + actorUsername, org.backendbridge.Discord.GREEN);
     }
 
     public void kickPlayer(String actorUsername, String serverKey, String xuid, String reason) throws Exception {
@@ -417,6 +508,9 @@ public final class AdminRepository {
         payload.put("reason", reason.trim());
 
         queueServerCommand(serverKey.trim(), "KICK", payload);
+        try (Connection c = db.getConnection()) {
+            if (playerExists(c, xuid.trim())) ModerationRepository.insertAction(c, xuid.trim(), "KICK", actorUsername, reason.trim(), null);
+        }
         audit(actorUsername, "players.kick", "xuid=" + safe(xuid) + ", serverKey=" + safe(serverKey));
     }
 
@@ -432,6 +526,9 @@ public final class AdminRepository {
         payload.put("message", finalMessage);
 
         queueServerCommand(serverKey.trim(), "MESSAGE", payload);
+        try (Connection c = db.getConnection()) {
+            if (playerExists(c, xuid.trim())) ModerationRepository.insertAction(c, xuid.trim(), "MESSAGE", actorUsername, message.trim(), null);
+        }
         audit(actorUsername, "players.message", "xuid=" + safe(xuid) + ", serverKey=" + safe(serverKey));
     }
 
@@ -603,30 +700,6 @@ public final class AdminRepository {
         }
     }
 
-    private List<BanEvent> loadBanEvents(long banId) throws Exception {
-        String sql =
-                "SELECT event_type, actor_type, actor_username, actor_server_key, created_at, details " +
-                        "FROM ban_events WHERE ban_id=? ORDER BY created_at DESC LIMIT 50";
-
-        try (Connection c = db.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setLong(1, banId);
-            try (ResultSet rs = ps.executeQuery()) {
-                var out = new java.util.ArrayList<BanEvent>();
-                while (rs.next()) {
-                    out.add(new BanEvent(
-                            rs.getString("event_type"),
-                            rs.getString("actor_type"),
-                            rs.getString("actor_username"),
-                            rs.getString("actor_server_key"),
-                            AdminUiUtil.toIso(rs.getTimestamp("created_at")),
-                            rs.getString("details")
-                    ));
-                }
-                return out;
-            }
-        }
-    }
 
     private long count(String sql) throws Exception {
         try (Connection c = db.getConnection();
@@ -717,12 +790,4 @@ public final class AdminRepository {
     public record WebRole(long id, String roleKey, String displayName) {}
     public record WebPerm(String permKey, String description) {}
 
-    public record BanEvent(
-            String eventType,
-            String actorType,
-            String actorUsername,
-            String actorServerKey,
-            String createdAtIso,
-            String details
-    ) {}
 }

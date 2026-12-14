@@ -26,10 +26,12 @@ public final class Layout {
     private static final NavItem[] GAME = {
             new NavItem("players", "/admin/players", "players.view", "Spieler", "Players", AdminIcons.players()),
             new NavItem("bans", "/admin/bans", "bans.view", "Bans", "Bans", AdminIcons.gavel()),
+            new NavItem("appeals", "/admin/appeals", "bans.appeals", "Einsprüche", "Appeals", AdminIcons.inbox()),
             new NavItem("stats", "/admin/stats", "stats.view", "Server-Statistik", "Server stats", AdminIcons.activity()),
     };
     private static final NavItem[] ADMIN = {
             new NavItem("servers", "/admin/servers", "servers.manage", "Server", "Servers", AdminIcons.server()),
+            new NavItem("broadcasts", "/admin/broadcasts", "broadcasts.manage", "Ankündigungen", "Announcements", AdminIcons.megaphone()),
             new NavItem("users", "/admin/users", "users.manage", "Benutzer", "Users", AdminIcons.userCog()),
             new NavItem("roles", "/admin/roles", "roles.manage", "Rollen", "Roles", AdminIcons.shield()),
             new NavItem("audit", "/admin/audit", "audit.view", "Audit-Log", "Audit log", AdminIcons.scroll()),
@@ -136,7 +138,10 @@ public final class Layout {
             boolean on = it.key().equals(active);
             links.append("<a class=\"nav-item").append(on ? " on" : "").append("\" href=\"").append(it.href()).append('"')
                     .append(on ? " aria-current=\"page\"" : "").append('>')
-                    .append(it.icon()).append("<span>").append(esc(ctx.t(it.de(), it.en()))).append("</span></a>");
+                    .append(it.icon()).append("<span>").append(esc(ctx.t(it.de(), it.en()))).append("</span>");
+            int n = ctx.badge(it.key());
+            if (n > 0) links.append("<span class=\"badge").append("servers".equals(it.key()) ? " badge-bad" : "").append("\">").append(n).append("</span>");
+            links.append("</a>");
         }
         if (links.isEmpty()) return "";
         return "<div class=\"nav-group\"><div class=\"nav-label\">" + esc(label) + "</div>" + links + "</div>";
@@ -144,7 +149,7 @@ public final class Layout {
 
     private static String backPath(String active) {
         return switch (active == null ? "" : active) {
-            case "bans", "stats", "servers", "users", "roles", "audit", "account" -> "/admin/" + active;
+            case "bans", "appeals", "stats", "servers", "broadcasts", "users", "roles", "audit", "account" -> "/admin/" + active;
             default -> "/admin/players";
         };
     }
@@ -256,6 +261,20 @@ public final class Layout {
     public static String time(String iso, boolean relative) {
         if (iso == null || iso.isBlank()) return "<span class=\"muted\">–</span>";
         return "<time datetime=\"" + esc(iso) + "\"" + (relative ? " data-rel" : "") + ">" + esc(iso) + "</time>";
+    }
+
+    /** QR-Code als SVG; Module als ein einziger Pfad, damit das Markup klein bleibt. */
+    public static String qrSvg(String text) {
+        io.nayuki.qrcodegen.QrCode qr = io.nayuki.qrcodegen.QrCode.encodeText(text, io.nayuki.qrcodegen.QrCode.Ecc.MEDIUM);
+        int border = 2, size = qr.size + border * 2;
+        StringBuilder d = new StringBuilder();
+        for (int y = 0; y < qr.size; y++) {
+            for (int x = 0; x < qr.size; x++) {
+                if (qr.getModule(x, y)) d.append('M').append(x + border).append(',').append(y + border).append("h1v1h-1z");
+            }
+        }
+        return "<svg viewBox=\"0 0 " + size + " " + size + "\" role=\"img\" aria-label=\"QR\" shape-rendering=\"crispEdges\">"
+                + "<rect width=\"100%\" height=\"100%\" fill=\"#fff\"/><path d=\"" + d + "\" fill=\"#000\"/></svg>";
     }
 
     public static String dot(String state) {

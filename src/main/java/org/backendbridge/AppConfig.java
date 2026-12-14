@@ -15,7 +15,8 @@ public record AppConfig(
         Web web,
         DbCfg db,
         ServerAuthCfg serverAuth,
-        AdminCfg admin
+        AdminCfg admin,
+        Features features
 ) {
 
     public record Web(String bind, int port) {}
@@ -23,12 +24,25 @@ public record AppConfig(
     public record ServerAuthCfg(boolean enabled, String token) {}
     public record AdminCfg(String serverName, String rootPasswordHash, String broadcastPrefix) {}
 
+    /**
+     * Zusatzfunktionen.
+     *
+     * @param discordWebhookUrl leer = keine Discord-Meldungen
+     * @param publicApi         öffentliche Ban-Liste und Bestenliste unter /api/public
+     * @param appeals           öffentliche Einspruchsseite unter /appeal
+     * @param ipRetentionDays   IP und Geräte-ID inaktiver Spieler werden danach gelöscht (Datenschutz)
+     */
+    public record Features(String discordWebhookUrl, boolean publicApi, boolean appeals, int ipRetentionDays) {
+        public static final Features DEFAULTS = new Features("", false, true, 90);
+    }
+
     /** Unterstützte Umgebungsvariablen, Reihenfolge wie in der YAML-Datei. */
     public static final String[] ENV_KEYS = {
             "BB_WEB_BIND", "BB_WEB_PORT",
             "BB_DB_URL", "BB_DB_USER", "BB_DB_PASSWORD",
             "BB_SERVER_AUTH_ENABLED", "BB_SERVER_TOKEN",
-            "BB_SERVER_NAME", "BB_ROOT_PASSWORD_HASH", "BB_BROADCAST_PREFIX"
+            "BB_SERVER_NAME", "BB_ROOT_PASSWORD_HASH", "BB_BROADCAST_PREFIX",
+            "BB_DISCORD_WEBHOOK", "BB_PUBLIC_API", "BB_APPEALS", "BB_IP_RETENTION_DAYS"
     };
 
     private static final String DEFAULT_PREFIX = "§8[§bBackendBridge§8] §r";
@@ -75,7 +89,8 @@ public record AppConfig(
             # never have to live in this file:
             #   BB_WEB_BIND, BB_WEB_PORT, BB_DB_URL, BB_DB_USER, BB_DB_PASSWORD,
             #   BB_SERVER_AUTH_ENABLED, BB_SERVER_TOKEN, BB_SERVER_NAME,
-            #   BB_ROOT_PASSWORD_HASH, BB_BROADCAST_PREFIX
+            #   BB_ROOT_PASSWORD_HASH, BB_BROADCAST_PREFIX, BB_DISCORD_WEBHOOK,
+            #   BB_PUBLIC_API, BB_APPEALS, BB_IP_RETENTION_DAYS
 
             web:
               bind: "0.0.0.0"
@@ -97,6 +112,16 @@ public record AppConfig(
               rootPasswordHash: ""
               # Prefix added automatically to BROADCAST messages
               broadcastPrefix: "§8[§bBackendBridge§8] §r"
+
+            features:
+              # Discord webhook for bans, appeals and server alerts (empty = off)
+              discordWebhookUrl: ""
+              # Public ban list and leaderboard under /api/public (for your website)
+              publicApi: false
+              # Public ban appeal page under /appeal
+              appeals: true
+              # IP and device id of inactive players are deleted after this many days
+              ipRetentionDays: 90
             """;
     }
 
@@ -109,6 +134,7 @@ public record AppConfig(
         Map<String, Object> db = (Map<String, Object>) root.getOrDefault("db", Map.of());
         Map<String, Object> serverAuth = (Map<String, Object>) root.getOrDefault("serverAuth", Map.of());
         Map<String, Object> admin = (Map<String, Object>) root.getOrDefault("admin", Map.of());
+        Map<String, Object> features = (Map<String, Object>) root.getOrDefault("features", Map.of());
 
         String portRaw = pick(env, "BB_WEB_PORT", web, "port", "8080");
         int port;
@@ -133,13 +159,35 @@ public record AppConfig(
                         pick(env, "BB_SERVER_NAME", admin, "serverName", "MyServer"),
                         pick(env, "BB_ROOT_PASSWORD_HASH", admin, "rootPasswordHash", ""),
                         pick(env, "BB_BROADCAST_PREFIX", admin, "broadcastPrefix", DEFAULT_PREFIX)
+                ),
+                new Features(
+                        pick(env, "BB_DISCORD_WEBHOOK", features, "discordWebhookUrl", "").trim(),
+                        Boolean.parseBoolean(pick(env, "BB_PUBLIC_API", features, "publicApi", "false").trim()),
+                        Boolean.parseBoolean(pick(env, "BB_APPEALS", features, "appeals", "true").trim()),
+                        parseInt(pick(env, "BB_IP_RETENTION_DAYS", features, "ipRetentionDays", "90"), "features.ipRetentionDays", sourceLabel)
                 )
         );
+
+        String hook = cfg.features.discordWebhookUrl();
+        if (!hook.isBlank() && !hook.startsWith("https://discord.com/api/webhooks/") && !hook.startsWith("https://discordapp.com/api/webhooks/")) {
+            throw new IllegalStateException("Config error (" + sourceLabel + "): features.discordWebhookUrl must be a Discord webhook URL.");
+        }
+        if (cfg.features.ipRetentionDays() < 1) {
+            throw new IllegalStateException("Config error (" + sourceLabel + "): features.ipRetentionDays must be at least 1.");
+        }
 
         if (cfg.db.jdbcUrl().isBlank()) {
             throw new IllegalStateException("Config error (" + sourceLabel + "): db.jdbcUrl is missing/blank (or set BB_DB_URL).");
         }
         return cfg;
+    }
+
+    private static int parseInt(String raw, String key, String sourceLabel) {
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException("Config error (" + sourceLabel + "): " + key + " is not a number: " + raw);
+        }
     }
 
     /** Umgebungsvariable vor YAML-Wert vor Standardwert. */

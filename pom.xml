@@ -44,6 +44,13 @@
             <version>7.1.0</version>
         </dependency>
 
+        <!-- QR-Codes für die 2FA-Einrichtung -->
+        <dependency>
+            <groupId>io.nayuki</groupId>
+            <artifactId>qrcodegen</artifactId>
+            <version>1.8.0</version>
+        </dependency>
+
         <!-- Schema-Migrationen -->
         <dependency>
             <groupId>org.flywaydb</groupId>

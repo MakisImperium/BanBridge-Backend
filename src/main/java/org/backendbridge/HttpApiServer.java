@@ -8,13 +8,20 @@ import org.backendbridge.adminui.AdminPagesAuth;
 import org.backendbridge.adminui.Lang;
 import org.backendbridge.adminui.Layout;
 import org.backendbridge.adminui.PageCtx;
+import org.backendbridge.adminui.AdminPagesOps;
 import org.backendbridge.repo.AdminRepository;
+import org.backendbridge.repo.AppealsRepository;
+import org.backendbridge.repo.ModerationRepository;
+import org.backendbridge.repo.OperationsRepository;
+import org.backendbridge.repo.UsersRepository;
 import org.backendbridge.repo.BansRepository;
 import org.backendbridge.repo.CommandsRepository;
 import org.backendbridge.repo.MetricsRepository;
 import org.backendbridge.repo.PresenceRepository;
 import org.backendbridge.repo.ServersRepository;
 import org.backendbridge.repo.StatsRepository;
+
+import static org.backendbridge.adminui.AdminUiUtil.t;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -69,6 +76,13 @@ public final class HttpApiServer {
     private final CommandsRepository commandsRepo;
     private final ServersRepository serversRepo;
     private final AdminRepository adminRepo;
+    private final ModerationRepository moderation;
+    private final AppealsRepository appeals;
+    private final OperationsRepository ops;
+    private final UsersRepository users;
+
+    /** Einsprüche pro IP: höchstens 5 pro Stunde. */
+    private final LoginThrottle appealThrottle = new LoginThrottle(5, Duration.ofHours(1), java.time.Clock.systemUTC());
 
     private HttpServer server;
     private ScheduledExecutorService sweeper;
@@ -84,8 +98,16 @@ public final class HttpApiServer {
             PresenceRepository presenceRepo,
             CommandsRepository commandsRepo,
             ServersRepository serversRepo,
-            AdminRepository adminRepo
+            AdminRepository adminRepo,
+            ModerationRepository moderation,
+            AppealsRepository appeals,
+            OperationsRepository ops,
+            UsersRepository users
     ) {
+        this.moderation = moderation;
+        this.appeals = appeals;
+        this.ops = ops;
+        this.users = users;
         this.cfg = cfg;
         this.db = db;
         this.serverAuth = serverAuth;
@@ -105,6 +127,8 @@ public final class HttpApiServer {
 
         registerServerApi();
         registerAdmin();
+        registerModeration();
+        registerPublic();
 
         route("/", ex -> {
             requireMethod(ex, "GET");
@@ -148,7 +172,20 @@ public final class HttpApiServer {
             }
         }, PRESENCE_SWEEP_EVERY.toSeconds(), PRESENCE_SWEEP_EVERY.toSeconds(), TimeUnit.SECONDS);
         sweeper.scheduleAtFixedRate(() -> {
+            try {
+                ops.checkAlerts();
+                ops.runDue();
+            } catch (Throwable e) {
+                System.err.println("[BackendBridgeService] Alerts/broadcasts failed: " + e.getMessage());
+            }
+        }, 20, 30, TimeUnit.SECONDS);
+        sweeper.scheduleAtFixedRate(() -> {
             adminAuth.sweep();
+            try {
+                ops.purgeIdentifiers(cfg.features().ipRetentionDays());
+            } catch (Throwable e) {
+                System.err.println("[BackendBridgeService] Identifier purge failed: " + e.getMessage());
+            }
             try {
                 metricsRepo.pruneOlderThan(METRICS_KEEP);
             } catch (Throwable e) {
@@ -268,10 +305,17 @@ public final class HttpApiServer {
             sendEmpty(ex, 200);
         });
 
+        route("/api/server/mutes/active", ex -> {
+            requireMethod(ex, "GET");
+            if (serverPrincipal(ex) == null) return;
+            sendJson(ex, 200, moderation.activeMutesJson());
+        });
+
         /*
          * Push-Kanal für Spielserver (Server-Sent Events). Ereignisse:
          *   commands  neue Befehle liegen bereit -> /api/server/commands/poll aufrufen
          *   bans      Bans haben sich geändert   -> /api/server/bans/changes aufrufen
+         *   mutes     Mutes haben sich geändert  -> /api/server/mutes/active aufrufen
          * Polling bleibt als Rückfallebene gültig.
          */
         route("/api/server/events", ex -> {
@@ -364,8 +408,32 @@ public final class HttpApiServer {
 
             switch (adminAuth.login(ex, form.get("username"), form.get("password"))) {
                 case OK -> redirect(ex, "/admin/players");
+                case NEEDS_CODE -> redirect(ex, "/admin/login/2fa");
                 case THROTTLED -> redirect(ex, "/admin/login?err=throttled");
                 default -> redirect(ex, "/admin/login?err=bad_credentials");
+            }
+        });
+
+        route("/admin/login/2fa", ex -> {
+            Lang lang = requestLang(ex);
+            if (isMethod(ex, "GET")) {
+                if (!adminAuth.hasPendingCode(ex)) {
+                    redirect(ex, "/admin/login");
+                    return;
+                }
+                sendHtml(ex, 200, AdminPagesOps.loginCode(adminRepo.serverName(), lang, false));
+                return;
+            }
+            if (!adminPost(ex, null, false)) return;
+            Map<String, String> form = readForm(ex);
+            if (form == null) return;
+            switch (adminAuth.verifyCode(ex, form.get("code"))) {
+                case OK -> redirect(ex, "/admin/players");
+                case BAD_CREDENTIALS -> {
+                    if (adminAuth.hasPendingCode(ex)) sendHtml(ex, 400, AdminPagesOps.loginCode(adminRepo.serverName(), lang, true));
+                    else redirect(ex, "/admin/login?err=throttled");
+                }
+                default -> redirect(ex, "/admin/login");
             }
         });
 
@@ -424,8 +492,14 @@ public final class HttpApiServer {
             String h = form.get("hours");
             if (h != null && !h.isBlank()) hours = (int) Math.max(1, Math.min(parseLong(h, 0), 87_600));
             Integer finalHours = hours;
+            String tpl = form.get("templateId");
+            Long templateId = tpl == null || tpl.isBlank() ? null : parseLong(tpl, -1);
+            // IP/Gerät und Zweitaccounts nur mit dem Recht, sie zu sehen
+            boolean alts = ctx.can("players.alts");
+            boolean withIds = alts && "1".equals(form.get("withIdentifiers"));
+            boolean withAlts = alts && "1".equals(form.get("withAlts"));
             act(ex, playerPath(xuid), ctx.t("Spieler gebannt", "Player banned"),
-                    () -> adminRepo.banPlayerByXuid(ctx.username(), xuid, form.get("reason"), finalHours));
+                    () -> adminRepo.banPlayerByXuid(ctx.username(), xuid, form.get("reason"), finalHours, templateId, withIds, withAlts));
         });
 
         route("/admin/player/unban", ex -> {
@@ -546,6 +620,17 @@ public final class HttpApiServer {
             sendHtml(ex, 200, renderServers(ctx(ex), null, null));
         });
 
+        route("/admin/servers/command", ex -> {
+            if (!adminPost(ex, "server.commands", true)) return;
+            Map<String, String> form = readForm(ex);
+            if (form == null) return;
+            PageCtx ctx = ctx(ex);
+            String cmd = form.get("cmd");
+            act(ex, "/admin/servers", "SHUTDOWN".equals(cmd) ? ctx.t("Neustart an den Server geschickt", "Restart sent to the server")
+                            : ctx.t("Server lädt die Bans neu", "Server reloads its bans"),
+                    () -> adminRepo.serverCommand(ctx.username(), form.get("serverKey"), cmd));
+        });
+
         route("/admin/servers/create", ex -> serverTokenAction(ex, "create"));
         route("/admin/servers/rotate", ex -> serverTokenAction(ex, "rotate"));
         route("/admin/servers/revoke", ex -> serverTokenAction(ex, "revoke"));
@@ -553,7 +638,8 @@ public final class HttpApiServer {
         route("/admin/stats", ex -> {
             requireMethod(ex, "GET");
             if (!requireAdmin(ex) || !requirePerm(ex, "stats.view")) return;
-            sendHtml(ex, 200, adminRepo.renderServerStatsHtml(ctx(ex), queryParam(ex, "serverKey")));
+            PageCtx ctx = ctx(ex);
+            sendHtml(ex, 200, adminRepo.renderServerStatsHtml(ctx, queryParam(ex, "serverKey"), AdminPagesOps.alertsCard(ctx, ops.openAlerts())));
         });
 
         route("/admin/audit", ex -> {
@@ -595,6 +681,216 @@ public final class HttpApiServer {
         });
     }
 
+    private void registerModeration() {
+        for (String action : new String[]{"warn", "mute", "unmute", "note"}) {
+            route("/admin/player/" + action, ex -> {
+                if (!adminPost(ex, "players.moderate", true)) return;
+                Map<String, String> form = readForm(ex);
+                if (form == null) return;
+                PageCtx ctx = ctx(ex);
+                String xuid = form.get("xuid");
+                switch (action) {
+                    case "warn" -> act(ex, playerPath(xuid), ctx.t("Verwarnung gespeichert", "Warning saved"),
+                            () -> moderation.warn(ctx.username(), xuid, form.get("reason")));
+                    case "mute" -> {
+                        String m = form.get("minutes");
+                        Integer minutes = m == null || m.isBlank() ? null : (int) Math.max(1, Math.min(parseLong(m, 0), 525_600));
+                        act(ex, playerPath(xuid), ctx.t("Spieler stummgeschaltet", "Player muted"),
+                                () -> moderation.mute(ctx.username(), xuid, form.get("reason"), minutes));
+                    }
+                    case "unmute" -> act(ex, playerPath(xuid), ctx.t("Stummschaltung aufgehoben", "Unmuted"),
+                            () -> moderation.unmute(ctx.username(), xuid));
+                    default -> act(ex, playerPath(xuid), ctx.t("Notiz gespeichert", "Note saved"),
+                            () -> moderation.note(ctx.username(), xuid, form.get("note")));
+                }
+            });
+        }
+
+        route("/admin/bans/templates/create", ex -> {
+            if (!adminPost(ex, "bans.templates", true)) return;
+            Map<String, String> form = readForm(ex);
+            if (form == null) return;
+            PageCtx ctx = ctx(ex);
+            act(ex, "/admin/bans", ctx.t("Vorlage angelegt", "Template created"),
+                    () -> moderation.createTemplate(ctx.username(), form.get("name"), form.get("reason"), form.get("durations")));
+        });
+
+        route("/admin/bans/templates/delete", ex -> {
+            if (!adminPost(ex, "bans.templates", true)) return;
+            Map<String, String> form = readForm(ex);
+            if (form == null) return;
+            PageCtx ctx = ctx(ex);
+            act(ex, "/admin/bans", ctx.t("Vorlage gelöscht", "Template deleted"),
+                    () -> moderation.deleteTemplate(ctx.username(), parseLong(form.get("id"), 0)));
+        });
+
+        route("/admin/appeals", ex -> {
+            requireMethod(ex, "GET");
+            if (!requireAdmin(ex) || !requirePerm(ex, "bans.appeals")) return;
+            sendHtml(ex, 200, AdminPagesOps.appeals(ctx(ex), appeals.list(), cfg.features().appeals()));
+        });
+
+        route("/admin/appeals/decide", ex -> {
+            if (!adminPost(ex, "bans.appeals", true)) return;
+            Map<String, String> form = readForm(ex);
+            if (form == null) return;
+            PageCtx ctx = ctx(ex);
+            boolean accept = "accept".equals(form.get("decision"));
+            // Annehmen hebt den Bann auf, das braucht auch das Entbann-Recht
+            if (accept && !ctx.can("bans.unban")) {
+                redirectToast(ex, "/admin/appeals", "error", ctx.t("Zum Annehmen fehlt dir das Recht, Bans aufzuheben", "You need the unban permission to accept"));
+                return;
+            }
+            act(ex, "/admin/appeals", accept ? ctx.t("Angenommen, Bann aufgehoben", "Accepted, ban revoked") : ctx.t("Abgelehnt", "Rejected"),
+                    () -> appeals.decide(ctx.username(), parseLong(form.get("id"), 0), accept, form.get("note")));
+        });
+
+        route("/admin/broadcasts", ex -> {
+            requireMethod(ex, "GET");
+            if (!requireAdmin(ex) || !requirePerm(ex, "broadcasts.manage")) return;
+            sendHtml(ex, 200, AdminPagesOps.broadcasts(ctx(ex), ops.scheduled(), adminRepo.loadServerKeys()));
+        });
+
+        route("/admin/broadcasts/create", ex -> {
+            if (!adminPost(ex, "broadcasts.manage", true)) return;
+            Map<String, String> form = readForm(ex);
+            if (form == null) return;
+            PageCtx ctx = ctx(ex);
+            String iv = form.get("interval");
+            Integer interval = iv == null || iv.isBlank() ? null : (int) parseLong(iv, 0);
+            act(ex, "/admin/broadcasts", ctx.t("Ankündigung geplant", "Announcement scheduled"),
+                    () -> ops.schedule(ctx.username(), form.get("target"), form.get("message"), parseStart(form), interval));
+        });
+
+        route("/admin/broadcasts/delete", ex -> {
+            if (!adminPost(ex, "broadcasts.manage", true)) return;
+            Map<String, String> form = readForm(ex);
+            if (form == null) return;
+            PageCtx ctx = ctx(ex);
+            act(ex, "/admin/broadcasts", ctx.t("Ankündigung gelöscht", "Announcement deleted"),
+                    () -> ops.unschedule(ctx.username(), parseLong(form.get("id"), 0)));
+        });
+
+        route("/admin/account/2fa/start", ex -> {
+            if (!adminPost(ex, null, true)) return;
+            readForm(ex);
+            PageCtx ctx = ctx(ex);
+            users.startTotp(ctx.username());
+            sendHtml(ex, 200, adminRepo.renderAccountHtml(ctx, null, true));
+        });
+
+        route("/admin/account/2fa/confirm", ex -> {
+            if (!adminPost(ex, null, true)) return;
+            Map<String, String> form = readForm(ex);
+            if (form == null) return;
+            PageCtx ctx = ctx(ex);
+            if (!Totp.verify(users.totpPending(ctx.username()), form.get("code"), Instant.now().getEpochSecond())) {
+                sendHtml(ex, 400, adminRepo.renderAccountHtml(ctx, ctx.t("Der Code stimmt nicht, bitte erneut versuchen", "The code is wrong, please try again"), true));
+                return;
+            }
+            users.confirmTotp(ctx.username());
+            adminRepo.audit(ctx.username(), "account.2fa.enable", null);
+            redirectToast(ex, "/admin/account", "success", ctx.t("2FA ist aktiv", "2FA is on"));
+        });
+
+        route("/admin/account/2fa/disable", ex -> {
+            if (!adminPost(ex, null, true)) return;
+            Map<String, String> form = readForm(ex);
+            if (form == null) return;
+            PageCtx ctx = ctx(ex);
+            if (!Totp.verify(users.totpSecret(ctx.username()), form.get("code"), Instant.now().getEpochSecond())) {
+                sendHtml(ex, 400, adminRepo.renderAccountHtml(ctx, ctx.t("Der Code stimmt nicht", "The code is wrong")));
+                return;
+            }
+            users.disableTotp(ctx.username());
+            adminRepo.audit(ctx.username(), "account.2fa.disable", null);
+            redirectToast(ex, "/admin/account", "success", ctx.t("2FA ist aus", "2FA is off"));
+        });
+    }
+
+    /** Startzeit aus dem Formular: ISO vom Browser (Ortszeit umgerechnet), sonst das Feld als UTC. */
+    private static Instant parseStart(Map<String, String> form) {
+        try {
+            String iso = form.get("startIso");
+            if (iso != null && !iso.isBlank()) return Instant.parse(iso);
+            String local = form.get("start");
+            return local == null || local.isBlank() ? null : java.time.LocalDateTime.parse(local).toInstant(java.time.ZoneOffset.UTC);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("start time invalid");
+        }
+    }
+
+    // ================================================================ Öffentlich
+
+    private void registerPublic() {
+        route("/appeal", ex -> {
+            if (!cfg.features().appeals()) {
+                sendText(ex, 404, "text/plain; charset=utf-8", "not found");
+                return;
+            }
+            Lang lang = requestLang(ex);
+            String name = adminRepo.serverName();
+            if (isMethod(ex, "GET")) {
+                sendHtml(ex, 200, AdminPagesOps.publicAppeal(name, lang, null, null, null, false));
+                return;
+            }
+            if (!adminPost(ex, null, false)) return;
+            Map<String, String> form = readForm(ex);
+            if (form == null) return;
+            String ip = AdminAuth.clientIp(ex);
+            if (appealThrottle.isBlocked(ip)) {
+                sendHtml(ex, 429, AdminPagesOps.publicAppeal(name, lang,
+                        t(lang, "Zu viele Einsprüche von deinem Anschluss. Bitte später erneut versuchen.",
+                                "Too many appeals from your connection. Please try again later."), null, null, false));
+                return;
+            }
+            appealThrottle.recordFailure(ip);
+            try {
+                String code = appeals.submit(form.get("player"), form.get("message"));
+                sendHtml(ex, 200, AdminPagesOps.publicAppeal(name, lang, null, code, null, false));
+            } catch (IllegalArgumentException e) {
+                sendHtml(ex, 400, AdminPagesOps.publicAppeal(name, lang, appealError(lang, e.getMessage()), null, null, false));
+            }
+        });
+
+        route("/appeal/status", ex -> {
+            requireMethod(ex, "GET");
+            if (!cfg.features().appeals()) {
+                sendText(ex, 404, "text/plain; charset=utf-8", "not found");
+                return;
+            }
+            Lang lang = requestLang(ex);
+            AppealsRepository.Status st = appeals.status(queryParam(ex, "code"));
+            sendHtml(ex, st == null ? 404 : 200, AdminPagesOps.publicAppeal(adminRepo.serverName(), lang, null, null, st, st == null));
+        });
+
+        route("/api/public/", ex -> {
+            requireMethod(ex, "GET");
+            if (!cfg.features().publicApi()) {
+                sendError(ex, 404, "not_found", "public API is disabled");
+                return;
+            }
+            ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+            ex.getResponseHeaders().set("Cache-Control", "public, max-age=60");
+            String path = ex.getRequestURI().getPath();
+            switch (path) {
+                case "/api/public/bans" -> sendJson(ex, 200, ops.publicBansJson());
+                case "/api/public/leaderboard" -> sendJson(ex, 200, ops.leaderboardJson(queryParam(ex, "by"), (int) parseLong(queryParam(ex, "limit"), 10)));
+                default -> sendError(ex, 404, "not_found", null);
+            }
+        });
+    }
+
+    /** Spielerfreundliche Fehlermeldung für die öffentliche Seite. */
+    private static String appealError(Lang lang, String msg) {
+        return switch (msg == null ? "" : msg) {
+            case "player missing" -> t(lang, "Bitte Gamertag oder XUID angeben", "Please enter your gamertag or XUID");
+            case "message too short (min 20)" -> t(lang, "Bitte begründe deinen Einspruch mit mindestens 20 Zeichen", "Please explain your appeal in at least 20 characters");
+            case "an appeal for this ban is already open" -> t(lang, "Für diesen Bann läuft schon ein Einspruch", "An appeal for this ban is already open");
+            default -> t(lang, "Für diesen Spieler gibt es keinen aktiven Bann", "There is no active ban for this player");
+        };
+    }
+
     private void serverTokenAction(HttpExchange ex, String action) throws Exception {
         if (!adminPost(ex, "servers.manage", true)) return;
         Map<String, String> form = readForm(ex);
@@ -630,7 +926,7 @@ public final class HttpApiServer {
         for (var s : servers) push.put(s.serverKey(), LiveBus.serverConnections(s.serverKey()));
         boolean shared = serverAuth.isEnabled() && cfg.serverAuth().token() != null
                 && !cfg.serverAuth().token().isBlank() && !cfg.serverAuth().token().startsWith("<");
-        return AdminPagesAuth.servers(ctx, servers, push, newTokenFor, newToken, shared);
+        return AdminPagesAuth.servers(ctx, servers, push, newTokenFor, newToken, shared, AdminPagesOps.alertsCard(ctx, ops.openAlerts()));
     }
 
     /** Führt eine Admin-Aktion aus und leitet mit Erfolgs- oder Fehlermeldung zurück. */
@@ -647,7 +943,15 @@ public final class HttpApiServer {
     }
 
     private PageCtx ctx(HttpExchange ex) {
-        return new PageCtx(adminRepo.serverName(), requestLang(ex), adminAuth.loggedInUsername(ex), adminAuth.permissions(ex));
+        var perms = adminAuth.permissions(ex);
+        Map<String, Integer> badges = new HashMap<>();
+        try {
+            if (perms.contains("bans.appeals")) badges.put("appeals", appeals.openCount());
+            if (perms.contains("servers.manage")) badges.put("servers", ops.openAlerts().size());
+        } catch (Exception e) {
+            System.err.println("[BackendBridgeService] Badge counts failed: " + e.getMessage());
+        }
+        return new PageCtx(adminRepo.serverName(), requestLang(ex), adminAuth.loggedInUsername(ex), perms, badges);
     }
 
     private static String playerPath(String xuid) {

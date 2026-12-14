@@ -58,6 +58,7 @@ public final class StatsRepository {
                     if (d < 0) d = 0;
 
                     upsertPlayer(c, xuid, name);
+                    ModerationRepository.touchName(c, xuid, name);
                     upsertStatsAddByXuid(c, xuid, pt, k, d);
                 }
                 c.commit();

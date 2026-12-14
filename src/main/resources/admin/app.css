@@ -392,10 +392,70 @@ select.input { padding-right: 32px; appearance: none; background-image: linear-g
 .chart-main .cursor-dot { stroke: var(--accent); }
 .chart .nodata { fill: var(--muted); font: 12px var(--font); }
 
+/* ------------------------------------------------------------ Moderation */
+
+.badge {
+  margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px;
+  display: inline-grid; place-items: center;
+  border-radius: 10px; background: var(--raised); color: var(--text);
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.badge-bad { background: var(--neg-soft); color: var(--neg-text); }
+.dot-bad { background: var(--neg); }
+
+.plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.alerts li { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.link { color: var(--text); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--hair-strong); }
+.link:hover { text-decoration-color: var(--text); }
+.card-alert a { text-decoration: underline; text-underline-offset: 3px; }
+
+.check { display: flex; align-items: center; gap: 10px; color: var(--text-2); cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+
+/* Zeitleiste: ein Strich, je Ereignis ein Punkt; Farbe nur für Bann (rot), Verwarnung/Mute (Akzent) und Aufhebung (grün) */
+.timeline { list-style: none; margin: 0; padding: 0; position: relative; }
+.timeline::before { content: ""; position: absolute; left: 3px; top: 8px; bottom: 8px; width: 1px; background: var(--hair-strong); }
+.tl { position: relative; padding: 0 0 20px 24px; }
+.tl:last-child { padding-bottom: 0; }
+.tl::before {
+  content: ""; position: absolute; left: 0; top: 6px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--muted); box-shadow: 0 0 0 3px var(--card);
+}
+.tl-danger::before { background: var(--neg); }
+.tl-warn::before { background: var(--accent); }
+.tl-ok::before { background: var(--pos); }
+.tl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.tl-title { color: var(--text); }
+.tl-meta { color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.tl-text { margin-top: 4px; color: var(--text-2); overflow-wrap: anywhere; }
+
+.appeal { display: flex; flex-direction: column; gap: 16px; }
+.appeal-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.appeal-text {
+  margin: 0; padding: 12px 16px;
+  border-left: 2px solid var(--hair-strong); border-radius: 0 8px 8px 0;
+  background: var(--raised); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.appeal-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; }
+.appeal-status { font-size: 16px; }
+.appeal-accepted { color: var(--pos); }
+.appeal-rejected { color: var(--neg-text); }
+
+.schedule { display: grid; grid-template-columns: 200px minmax(0, 1fr) 220px 180px auto; gap: 12px; align-items: start; }
+.schedule > .btn { margin-top: 28px; }
+
+.totp-setup { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 24px; align-items: start; }
+.qr { width: 184px; height: 184px; padding: 8px; border-radius: 12px; background: #fff; }
+.qr svg { display: block; width: 100%; height: 100%; }
+.code-input { font-family: var(--mono); font-size: 18px; letter-spacing: 0.2em; max-width: 200px; }
+
 /* ------------------------------------------------------------ Login */
 
 .is-login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
 .login { width: 100%; max-width: 360px; }
+.login-wide { max-width: 560px; }
+.login-foot { margin-top: 16px; }
 .login-box h1 { margin: 40px 0 24px; font-size: 24px; line-height: 32px; font-weight: 500; }
 .brand-lg { padding: 0; }
 .brand-lg .mark { width: 32px; height: 32px; }
@@ -442,6 +502,7 @@ select.input { padding-right: 32px; appearance: none; background-image: linear-g
 /* ------------------------------------------------------------ Kleine Bildschirme */
 
 @media (max-width: 1100px) {
+  .schedule { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .split { grid-template-columns: minmax(0, 1fr); }
   .charts-small { grid-template-columns: minmax(0, 1fr); }
@@ -461,7 +522,7 @@ select.input { padding-right: 32px; appearance: none; background-image: linear-g
   .stats { gap: 8px; }
   .stat { padding: 12px 16px; }
   .stat-value { font-size: 24px; }
-  .broadcast, .filters { grid-template-columns: minmax(0, 1fr); }
+  .broadcast, .filters, .schedule, .appeal-actions, .totp-setup { grid-template-columns: minmax(0, 1fr); }
   .tools .search input { width: 140px; }
   .cookie-note { left: 16px; right: 16px; bottom: 16px; flex-direction: column; align-items: stretch; }
   .chart-main { height: 240px; }

@@ -27,6 +27,11 @@ public final class Db implements AutoCloseable {
         hc.setIdleTimeout(60_000);
         hc.setMaxLifetime(10 * 60_000);
 
+        // Sitzung und Umrechnung immer in UTC: sonst verschieben sich Zeiten aus Java (z. B. Bann-Ende)
+        // um den Abstand zwischen JVM-Zeitzone und Datenbank-Zeitzone
+        hc.addDataSourceProperty("connectionTimeZone", "UTC");
+        hc.addDataSourceProperty("forceConnectionTimeZoneToSession", "true");
+
         // MySQL useful defaults
         hc.addDataSourceProperty("cachePrepStmts", "true");
         hc.addDataSourceProperty("prepStmtCacheSize", "250");

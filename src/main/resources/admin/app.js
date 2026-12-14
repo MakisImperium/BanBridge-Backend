@@ -234,15 +234,33 @@
 
   document.addEventListener("submit", (ev) => {
     const form = ev.target;
-    if (form.dataset.confirm && !confirm(form.dataset.confirm)) {
+    const ask = ev.submitter?.dataset.confirmButton || form.dataset.confirm;
+    if (ask && !confirm(ask)) {
       ev.preventDefault();
       return;
     }
+    // Ortszeit des Browsers als ISO mitschicken, damit der Server die richtige Zeitzone kennt
+    const local = $("[data-local-time-input]", form);
+    const iso = $("[data-local-time-iso]", form);
+    if (local && iso && local.value) iso.value = new Date(local.value).toISOString();
     // Doppelklicks verhindern
     $$("button[type=submit]", form).forEach((b) => setTimeout(() => (b.disabled = true), 0));
   });
 
   $$("form[data-autosubmit] select").forEach((s) => s.addEventListener("change", () => s.form.submit()));
+
+  // Bann mit Vorlage: Dauer kommt aus der Vorlage, Grund wird optional
+  $$("[data-template-select]").forEach((sel) => {
+    const form = sel.closest("form");
+    const sync = () => {
+      const manual = $("[data-manual-duration]", form);
+      const reason = $("[data-reason-input]", form);
+      if (manual) manual.hidden = !!sel.value;
+      if (reason) reason.required = !sel.value;
+    };
+    sel.addEventListener("change", sync);
+    sync();
+  });
 
   // Rechte-Matrix: speichert jede Änderung sofort
   document.addEventListener("change", async (ev) => {

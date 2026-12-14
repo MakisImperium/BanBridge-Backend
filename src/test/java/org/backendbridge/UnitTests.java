@@ -164,6 +164,58 @@ class UnitTests {
         assertEquals(0, LiveBus.serverConnections("lobby"));
     }
 
+    // ---------------------------------------------------------------- 2FA, Vorlagen, Discord
+
+    @Test
+    void totpMatchesRfc6238Vectors() {
+        // RFC 6238 Anhang B, SHA-1, Schlüssel "12345678901234567890", letzte 6 Stellen
+        byte[] key = "12345678901234567890".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        assertEquals("287082", Totp.code(key, 59 / 30));
+        assertEquals("081804", Totp.code(key, 1111111109L / 30));
+        assertEquals("005924", Totp.code(key, 1234567890L / 30));
+        String b32 = Totp.base32(key);
+        assertEquals("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", b32);
+        assertArrayEquals(key, Totp.unbase32(b32));
+        assertTrue(Totp.verify(b32, "005924", 1234567890L));
+        assertTrue(Totp.verify(b32, "005 924", 1234567890L + 30), "one step of clock drift is fine");
+        assertFalse(Totp.verify(b32, "005924", 1234567890L + 120));
+        assertFalse(Totp.verify(b32, "abc", 1234567890L));
+        assertTrue(Totp.uri("BB Test", "root", b32).startsWith("otpauth://totp/BB%20Test:root?secret="));
+    }
+
+    @Test
+    void templateDurationsAreNormalizedAndEscalate() throws Exception {
+        var norm = org.backendbridge.repo.ModerationRepository.class.getDeclaredMethod("normalizeDurations", String.class);
+        var step = org.backendbridge.repo.ModerationRepository.class.getDeclaredMethod("stepHours", String.class, int.class);
+        norm.setAccessible(true);
+        step.setAccessible(true);
+        assertEquals("24,168,0", norm.invoke(null, " 24, 168 ,0 "));
+        assertThrows(java.lang.reflect.InvocationTargetException.class, () -> norm.invoke(null, "a,b"));
+        assertThrows(java.lang.reflect.InvocationTargetException.class, () -> norm.invoke(null, "-1"));
+        assertEquals(24, step.invoke(null, "24,168,0", 0));
+        assertEquals(168, step.invoke(null, "24,168,0", 1));
+        assertNull(step.invoke(null, "24,168,0", 2), "0 = permanent");
+        assertNull(step.invoke(null, "24,168,0", 9), "stays on the last step");
+    }
+
+    @Test
+    void discordPayloadNeverPingsAnyone() {
+        String p = Discord.payload("Bann: @everyone", "x".repeat(5000), Discord.RED);
+        assertTrue(p.contains("\"allowed_mentions\":{\"parse\":[]}"));
+        assertTrue(p.length() < 4400, "description is cut to Discord's limit");
+    }
+
+    @Test
+    void featureConfigIsValidated() {
+        Map<String, String> env = Map.of("BB_DB_URL", "jdbc:x");
+        AppConfig cfg = AppConfig.load(Path.of("does-not-exist.yml"), env);
+        assertEquals(AppConfig.Features.DEFAULTS, cfg.features());
+        assertThrows(IllegalStateException.class, () -> AppConfig.load(Path.of("does-not-exist.yml"),
+                Map.of("BB_DB_URL", "jdbc:x", "BB_DISCORD_WEBHOOK", "https://evil.example/hook")));
+        assertThrows(IllegalStateException.class, () -> AppConfig.load(Path.of("does-not-exist.yml"),
+                Map.of("BB_DB_URL", "jdbc:x", "BB_IP_RETENTION_DAYS", "0")));
+    }
+
     // ---------------------------------------------------------------- HTTP-Helfer und Escaping
 
     @Test

@@ -49,14 +49,21 @@ public final class BackendMain {
         BansRepository bansRepo = new BansRepository(db, 500);
         CommandsRepository commandsRepo = new CommandsRepository(db);
 
+        Discord.configure(cfg.features().discordWebhookUrl());
+        AuditRepository audit = new AuditRepository(db);
+        ModerationRepository moderation = new ModerationRepository(db, commandsRepo, audit);
+
         AdminAuth adminAuth = new AdminAuth(db);
         AdminRepository adminRepo = new AdminRepository(
                 db,
                 cfg.admin().serverName(),
                 cfg.admin().broadcastPrefix(),
                 usersRepo,
-                metricsRepo
+                metricsRepo,
+                moderation
         );
+        AppealsRepository appeals = new AppealsRepository(db, adminRepo, audit);
+        OperationsRepository ops = new OperationsRepository(db, adminRepo, audit);
 
         HttpApiServer http = new HttpApiServer(
                 cfg,
@@ -69,7 +76,11 @@ public final class BackendMain {
                 presenceRepo,
                 commandsRepo,
                 serversRepo,
-                adminRepo
+                adminRepo,
+                moderation,
+                appeals,
+                ops,
+                usersRepo
         );
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> shutdown(http, db), "bb-shutdown-2"));
@@ -88,7 +99,7 @@ public final class BackendMain {
     private static void startConsoleThread(HttpApiServer http, Db db, UsersRepository usersRepo) {
         Thread t = new Thread(() -> {
             try (BufferedReader br = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
-                System.out.println("[BackendBridgeService] Commands: /stop | stop | exit | quit | resetroot <newPassword>");
+                System.out.println("[BackendBridgeService] Commands: /stop | stop | exit | quit | resetroot <newPassword> | reset2fa <user>");
 
                 String line;
                 while ((line = br.readLine()) != null) {
@@ -114,6 +125,17 @@ public final class BackendMain {
                             System.out.println("[BackendBridgeService] Root password updated.");
                         } catch (Exception e) {
                             System.out.println("[BackendBridgeService] resetroot failed: " + e.getClass().getSimpleName());
+                        }
+                        continue;
+                    }
+
+                    if (cmdLine.regionMatches(true, 0, "reset2fa ", 0, "reset2fa ".length())) {
+                        String user = cmdLine.substring("reset2fa ".length()).trim();
+                        try {
+                            usersRepo.disableTotp(user);
+                            System.out.println("[BackendBridgeService] 2FA turned off for " + user + ".");
+                        } catch (Exception e) {
+                            System.out.println("[BackendBridgeService] reset2fa failed: " + e.getMessage());
                         }
                         continue;
                     }

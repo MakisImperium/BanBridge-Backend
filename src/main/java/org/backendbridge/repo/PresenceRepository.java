@@ -58,6 +58,7 @@ public final class PresenceRepository {
                             : boolVal(p, "online", false);
 
                     upsertPresenceOne(c, xuid.trim(), name, online, ip, hwid, sk);
+                    ModerationRepository.touchName(c, xuid.trim(), name);
 
                     if (snapshotMode && online) snapshotOnlineXuIds.add(xuid.trim());
                 }

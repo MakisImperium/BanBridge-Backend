@@ -58,12 +58,12 @@ public final class UsersRepository {
         }
     }
 
-    public record WebUserRow(long id, String username, boolean isProtected, boolean active, String roleName) {}
+    public record WebUserRow(long id, String username, boolean isProtected, boolean active, String roleName, boolean twoFactor) {}
     public record RoleOption(long id, String displayName) {}
 
     public List<WebUserRow> listUsers() throws Exception {
         String sql =
-                "SELECT u.id, u.username, u.is_protected, u.disabled_at, r.display_name AS role_name " +
+                "SELECT u.id, u.username, u.is_protected, u.disabled_at, r.display_name AS role_name, u.totp_secret IS NOT NULL AS tfa " +
                         "FROM web_users u " +
                         "JOIN web_roles r ON r.id = u.role_id " +
                         "ORDER BY u.is_protected DESC, u.username ASC " +
@@ -78,7 +78,8 @@ public final class UsersRepository {
                         rs.getString("username"),
                         rs.getInt("is_protected") == 1,
                         rs.getTimestamp("disabled_at") == null,
-                        rs.getString("role_name")
+                        rs.getString("role_name"),
+                        rs.getBoolean("tfa")
                 ));
             }
         }
@@ -222,6 +223,50 @@ public final class UsersRepository {
             ps.setString(1, newHash);
             ps.setString(2, u);
             ps.executeUpdate();
+        }
+    }
+
+    // ---------------------------------------------------------------- 2FA
+
+    public String totpSecret(String username) throws Exception {
+        return column(username, "totp_secret");
+    }
+
+    public String totpPending(String username) throws Exception {
+        return column(username, "totp_pending");
+    }
+
+    /** Startet die Einrichtung: neues Geheimnis, erst nach bestätigtem Code aktiv. */
+    public String startTotp(String username) throws Exception {
+        String secret = org.backendbridge.Totp.newSecret();
+        update(username, "UPDATE web_users SET totp_pending=? WHERE username=?", secret);
+        return secret;
+    }
+
+    public void confirmTotp(String username) throws Exception {
+        update(username, "UPDATE web_users SET totp_secret=totp_pending, totp_pending=NULL WHERE username=? AND totp_pending IS NOT NULL", null);
+    }
+
+    public void disableTotp(String username) throws Exception {
+        update(username, "UPDATE web_users SET totp_secret=NULL, totp_pending=NULL WHERE username=?", null);
+    }
+
+    private String column(String username, String col) throws Exception {
+        try (Connection c = db.getConnection();
+             PreparedStatement ps = c.prepareStatement("SELECT " + col + " FROM web_users WHERE username=?")) {
+            ps.setString(1, username);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    private void update(String username, String sql, String value) throws Exception {
+        try (Connection c = db.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+            int i = 1;
+            if (value != null) ps.setString(i++, value);
+            ps.setString(i, username);
+            if (ps.executeUpdate() == 0) throw new IllegalArgumentException("user not found");
         }
     }
 
