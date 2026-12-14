@@ -1,23 +1,25 @@
+# Helmvard plugin configuration
+# Server key and token are shown in the Helmvard panel under "Servers".
 
-  api:
-    baseUrl: "http://127.0.0.1:8090"
-    serverKey: "survival-1"
-    serverToken: "<SERVER_TOKEN_PLACEHOLDER>"
+api:
+  baseUrl: "http://127.0.0.1:8080"
+  serverKey: "survival-1"
+  serverToken: "<SERVER_TOKEN_PLACEHOLDER>"
 
-  sync:
-    bansPollSeconds: 10
-    statsFlushSeconds: 60
-    metricsSeconds: 15
+sync:
+  bansPollSeconds: 10
+  commandsPollSeconds: 3
+  presenceSeconds: 10
+  metricsSeconds: 15
+  statsFlushSeconds: 60
 
-    presenceSeconds: 10
-    commandsPollSeconds: 3
+  httpMaxAttempts: 4
+  httpBaseBackoffMillis: 250
+  httpMaxBackoffMillis: 5000
 
-    httpMaxAttempts: 4
-    httpBaseBackoffMillis: 250
-    httpMaxBackoffMillis: 5000
+cache:
+  bansFile: "bans-cache.json"
 
-  cache:
-    bansFile: "bans-cache.json"
-
-  web:
-    enabled: false
+# Optional, Linux only: network interface for bandwidth metrics (auto-detected if empty)
+# metrics:
+#   netInterface: "eth0"

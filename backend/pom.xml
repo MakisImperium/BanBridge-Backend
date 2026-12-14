@@ -8,6 +8,14 @@
     <artifactId>helmvard</artifactId>
     <version>1.0-SNAPSHOT</version>
 
+    <licenses>
+        <license>
+            <name>GNU Affero General Public License v3.0 only</name>
+            <url>https://www.gnu.org/licenses/agpl-3.0.html</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
     <properties>
         <!-- Java 25 = aktuelle LTS-Version -->
         <maven.compiler.release>25</maven.compiler.release>

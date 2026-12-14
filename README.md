@@ -8,7 +8,7 @@
 [![MySQL](https://img.shields.io/badge/MySQL-8.4%20%7C%209.7-4479a1?logo=mysql&logoColor=white)](https://dev.mysql.com/)
 [![Docker](https://img.shields.io/badge/run-Docker%20Compose-2496ed?logo=docker&logoColor=white)](#-quick-start)
 [![CodeQL](https://github.com/MakisImperium/Helmvard/actions/workflows/codeql.yml/badge.svg)](https://github.com/MakisImperium/Helmvard/actions/workflows/codeql.yml)
-[![License](https://img.shields.io/badge/license-proprietary-lightgrey)](#-license)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-e8a33d)](LICENSE)
 
 [Features](#-features) · [Quick start](#-quick-start) · [Operations](#-operations-startsh) · [Configuration](#-configuration) · [Game server API](#-game-server-api) · [Admin panel](#-admin-panel) · [Security](#-security) · [Development](#-development)
 
@@ -278,4 +278,8 @@ Dockerfile, docker-compose.yml, start.sh   running it as a service
 
 ## 📄 License
 
-Proprietary. All rights reserved.
+Helmvard is free software, licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). This covers the panel and the game-server plugin.
+
+You may use, modify and share it, also commercially. If you distribute a modified version, or run one as a network service for others, you must publish its source under the same license.
+
+Copyright (C) 2026 MakisImperium

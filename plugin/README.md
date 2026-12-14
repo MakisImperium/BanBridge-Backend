@@ -5,7 +5,7 @@
 [![Java 17](https://img.shields.io/badge/Java-17-ED8936?logo=openjdk&logoColor=white)](https://openjdk.java.net/)
 [![NukkitX](https://img.shields.io/badge/NukkitX-1.0-E74C3C?logo=minecraft&logoColor=white)](https://nukkitx.com/)
 [![Maven](https://img.shields.io/badge/Maven-3.8+-C71A36?logo=apachemaven&logoColor=white)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-Proprietary-FF6B6B)](LICENSE)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-e8a33d)](../LICENSE)
 [![Helmvard](https://img.shields.io/badge/Helmvard-Backend-4f46e5?logo=github&logoColor=white)](../README.md)
 
 ## ⚠️ CRITICAL: Backend Dependency
@@ -131,11 +131,6 @@ sync:
 cache:
   bansFile: "bans-cache.json"             # Local ban cache filename
 
-# Debug Web Server (for development only)
-web:
-  enabled: false                          # Leave disabled in production
-  bind: "127.0.0.1"
-  port: 8090
 ```
 
 ### Step 5: Verify Backend Connection
@@ -467,11 +462,6 @@ sync:
 cache:
   bansFile: "bans-cache.json"            # ← Where to store ban cache
 
-# Debug Web Server (development only)
-web:
-  enabled: false                         # ← Set to true for local testing
-  bind: "127.0.0.1"
-  port: 8090
 ```
 
 ### Configuration Best Practices
@@ -494,9 +484,6 @@ sync:
   metricsSeconds: 5
   presenceSeconds: 5
   httpMaxAttempts: 1         # Fail fast
-
-web:
-  enabled: true              # Debug endpoints
 ```
 
 ---
@@ -704,21 +691,6 @@ Timer Task (every commandsPollSeconds)
 
 JAR: `plugin/target/Helmvard.jar`
 
-### Enable Debug Web Server
-
-In `config.yml`:
-```yaml
-web:
-  enabled: true
-  bind: "127.0.0.1"
-  port: 8090
-
-api:
-  baseUrl: "http://127.0.0.1:8090"  # Point to debug server
-```
-
-Then visit: `http://127.0.0.1:8090/admin/players`
-
 ### Testing API Connection
 
 From game server:
@@ -885,7 +857,8 @@ api:
 
 ## 📄 License
 
-Proprietary - All rights reserved.
+Helmvard is free software under the [GNU Affero General Public License v3.0](../LICENSE) (`AGPL-3.0-only`).
+You may use, modify and share it; modified versions you distribute or run as a network service must stay open under the same license.
 
 ---
 
