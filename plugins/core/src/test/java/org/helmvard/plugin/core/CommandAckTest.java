@@ -81,7 +81,8 @@ class CommandAckTest {
     }
 
     private static void waitFor(BooleanSupplier condition) throws InterruptedException {
-        long until = System.currentTimeMillis() + 10_000;
+        // großzügig: auf GitHub-Runnern brauchte der erste Abruf schon ~10 s, lokal < 1 s
+        long until = System.currentTimeMillis() + 30_000;
         while (!condition.getAsBoolean()) {
             if (System.currentTimeMillis() > until) fail("timeout");
             Thread.sleep(25);

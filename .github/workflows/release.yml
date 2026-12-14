@@ -62,7 +62,7 @@ jobs:
           cp plugins/spigot/target/Helmvard-Spigot.jar "dist/Helmvard-Spigot-$VERSION.jar"
           cp plugins/paper/target/Helmvard-Paper.jar   "dist/Helmvard-Paper-$VERSION.jar"
           cp plugins/geyser/target/Helmvard-Geyser.jar "dist/Helmvard-Geyser-$VERSION.jar"
-          (cd dist && sha256sum *.jar > SHA256SUMS.txt)
+          (cd dist && sha256sum *.jar > SHA256SUMS.txt && for f in *.jar; do sha256sum "$f" > "$f.sha256"; done)
           cat dist/SHA256SUMS.txt
 
       - name: Write release notes
@@ -82,9 +82,16 @@ jobs:
           **Every plugin requires a running Helmvard backend.** Set up the panel first: [quick start](https://github.com/${{ github.repository }}#-quick-start).
           Plugin documentation: [plugins/README.md](https://github.com/${{ github.repository }}/blob/$TAG/plugins/README.md).
 
-          Verify downloads with \`sha256sum -c SHA256SUMS.txt\`.
+          ## SHA-256 checksums
 
+          Every jar has its own \`.sha256\` file next to it; \`SHA256SUMS.txt\` lists them all.
+          Verify a single download with \`sha256sum -c Helmvard-Paper-$VERSION.jar.sha256\` or all at once with \`sha256sum -c SHA256SUMS.txt\`.
+
+          | File | SHA-256 |
+          |---|---|
           EOF
+          while read -r hash file; do echo "| \`${file#\*}\` | \`$hash\` |" >> notes.md; done < dist/SHA256SUMS.txt
+          echo >> notes.md
 
       - name: Publish release
         env:
