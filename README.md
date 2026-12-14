@@ -7,7 +7,7 @@
 [![Java 25](https://img.shields.io/badge/Java-25%20LTS-f89820?logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/25/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.4%20%7C%209.7-4479a1?logo=mysql&logoColor=white)](https://dev.mysql.com/)
 [![Docker](https://img.shields.io/badge/run-Docker%20Compose-2496ed?logo=docker&logoColor=white)](#-quick-start)
-[![CodeQL](https://github.com/MakisImperium/BanBridge-Backend/actions/workflows/codeql.yml/badge.svg)](https://github.com/MakisImperium/BanBridge-Backend/actions/workflows/codeql.yml)
+[![CodeQL](https://github.com/MakisImperium/Helmvard/actions/workflows/codeql.yml/badge.svg)](https://github.com/MakisImperium/Helmvard/actions/workflows/codeql.yml)
 [![License](https://img.shields.io/badge/license-proprietary-lightgrey)](#-license)
 
 [Features](#-features) · [Quick start](#-quick-start) · [Operations](#-operations-startsh) · [Configuration](#-configuration) · [Game server API](#-game-server-api) · [Admin panel](#-admin-panel) · [Security](#-security) · [Development](#-development)
@@ -48,7 +48,7 @@ flowchart LR
 You need a Linux server with **Docker** and **Docker Compose v2**. Nothing else: Java, Maven and MySQL run in containers.
 
 ```bash
-git clone https://github.com/MakisImperium/BanBridge-Backend.git helmvard
+git clone https://github.com/MakisImperium/Helmvard.git helmvard
 cd helmvard
 ./start.sh install
 ```
@@ -65,7 +65,7 @@ After that the setup assistant is locked for good. Sign in, set up 2FA, and a sh
 > [!IMPORTANT]
 > The encrypted team chat needs a secure context: **HTTPS** (domain mode) or `localhost` (e.g. via `ssh -L 8080:127.0.0.1:8080 server`).
 
-**Connect a game server:** put `Helmvard.jar` (from the [plugin repository](https://github.com/MakisImperium/BanBridge-Client)) into the server's `plugins` folder and fill `plugins/Helmvard/config.yml` with `baseUrl`, `serverKey` and `serverToken` from the setup assistant or from *Servers* in the panel.
+**Connect a game server:** put `Helmvard.jar` (built from [`plugin/`](plugin), see its [README](plugin/README.md)) into the server's `plugins` folder and fill `plugins/Helmvard/config.yml` with `baseUrl`, `serverKey` and `serverToken` from the setup assistant or from *Servers* in the panel.
 
 <details>
 <summary><b>Without Docker</b></summary>
@@ -79,9 +79,9 @@ GRANT ALL ON helmvard.* TO 'helmvard'@'%';
 ```
 
 ```bash
-./mvnw clean package
-java -jar target/helmvard.jar                       # uses ./helmvard.yml, creates it if missing
-java -jar target/helmvard.jar /etc/helmvard.yml     # or a config path
+./mvnw clean package                                       # builds the panel and the plugin
+java -jar backend/target/helmvard.jar                       # uses ./helmvard.yml, creates it if missing
+java -jar backend/target/helmvard.jar /etc/helmvard.yml     # or a config path
 ```
 
 On an empty database Helmvard prints the setup link to the log (`HV_SETUP_TOKEN` fixes the token). With `HV_ROOT_PASSWORD_HASH` set it skips the assistant and creates `root` directly.
@@ -254,15 +254,20 @@ Dependabot proposes dependency updates weekly, CodeQL scans every push.
 | `UnitTests` | nothing | analytics maths, risk score, root cause analysis, avatars, colour codes, password policy, and a guard that released migrations never change |
 | `EndToEndTest` | Docker (skipped without) | MySQL 9.7 via Testcontainers: migrations, setup assistant, login with 2FA and starter passwords, permissions, bans, alts, mutes, alerts, sessions, analytics, server control, chat rules |
 
+Build a single module with `./mvnw -pl backend package` or `./mvnw -pl plugin package`.
+
 ```
-src/main/java/org/helmvard/
+backend/                                   the panel (helmvard.jar)
+plugin/                                    the Nukkit game-server plugin (Helmvard.jar)
+
+backend/src/main/java/org/helmvard/
 ├── BackendMain, AppConfig, Db             start, config, connection pool + migrations, admin CLI
 ├── HttpApiServer                          all routes, one virtual thread per request
 ├── ServerAuth, AdminAuth, LoginThrottle   authentication
 ├── Avatars, SkinFetcher, LiveBus          profile pictures, skins, SSE
 ├── repo/                                  database access (analytics, chat, server control, settings, …)
 └── adminui/                               HTML of the pages
-src/main/resources/
+backend/src/main/resources/
 ├── admin/app.css, app.js, chat.js         look and behaviour, E2E chat
 └── db/migration/                          Flyway migrations
 Dockerfile, docker-compose.yml, start.sh   running it as a service

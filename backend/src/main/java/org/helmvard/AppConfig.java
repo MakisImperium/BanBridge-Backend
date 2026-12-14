@@ -42,12 +42,12 @@ public record AppConfig(
 
     /** Unterstützte Umgebungsvariablen, Reihenfolge wie in der YAML-Datei. */
     public static final String[] ENV_KEYS = {
-            "BB_WEB_BIND", "BB_WEB_PORT",
-            "BB_DB_URL", "BB_DB_USER", "BB_DB_PASSWORD",
-            "BB_SERVER_AUTH_ENABLED", "BB_SERVER_TOKEN",
-            "BB_SERVER_NAME", "BB_ROOT_PASSWORD_HASH", "BB_BROADCAST_PREFIX",
-            "BB_DATA_KEY",
-            "BB_DISCORD_WEBHOOK", "BB_IP_RETENTION_DAYS", "BB_TIME_ZONE"
+            "HV_WEB_BIND", "HV_WEB_PORT",
+            "HV_DB_URL", "HV_DB_USER", "HV_DB_PASSWORD",
+            "HV_SERVER_AUTH_ENABLED", "HV_SERVER_TOKEN",
+            "HV_SERVER_NAME", "HV_ROOT_PASSWORD_HASH", "HV_BROADCAST_PREFIX",
+            "HV_DATA_KEY",
+            "HV_DISCORD_WEBHOOK", "HV_IP_RETENTION_DAYS", "HV_TIME_ZONE"
     };
 
     private static final String DEFAULT_PREFIX = "§8[§bHelmvard§8] §r";
@@ -103,7 +103,7 @@ public record AppConfig(
               port: 8080
 
             db:
-              jdbcUrl: "jdbc:mysql://localhost:3306/banbridge?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true"
+              jdbcUrl: "jdbc:mysql://localhost:3306/helmvard?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true"
               username: "<DB_USER>"
               password: "<DB_PASSWORD>"
 
@@ -144,7 +144,7 @@ public record AppConfig(
         Map<String, Object> admin = (Map<String, Object>) root.getOrDefault("admin", Map.of());
         Map<String, Object> features = (Map<String, Object>) root.getOrDefault("features", Map.of());
 
-        String portRaw = pick(env, "BB_WEB_PORT", web, "port", "8080");
+        String portRaw = pick(env, "HV_WEB_PORT", web, "port", "8080");
         int port;
         try {
             port = Integer.parseInt(portRaw.trim());
@@ -153,27 +153,27 @@ public record AppConfig(
         }
 
         AppConfig cfg = new AppConfig(
-                new Web(pick(env, "BB_WEB_BIND", web, "bind", "0.0.0.0"), port),
+                new Web(pick(env, "HV_WEB_BIND", web, "bind", "0.0.0.0"), port),
                 new DbCfg(
-                        pick(env, "BB_DB_URL", db, "jdbcUrl", ""),
-                        pick(env, "BB_DB_USER", db, "username", ""),
-                        pick(env, "BB_DB_PASSWORD", db, "password", "")
+                        pick(env, "HV_DB_URL", db, "jdbcUrl", ""),
+                        pick(env, "HV_DB_USER", db, "username", ""),
+                        pick(env, "HV_DB_PASSWORD", db, "password", "")
                 ),
                 new ServerAuthCfg(
-                        Boolean.parseBoolean(pick(env, "BB_SERVER_AUTH_ENABLED", serverAuth, "enabled", "true").trim()),
-                        pick(env, "BB_SERVER_TOKEN", serverAuth, "token", "")
+                        Boolean.parseBoolean(pick(env, "HV_SERVER_AUTH_ENABLED", serverAuth, "enabled", "true").trim()),
+                        pick(env, "HV_SERVER_TOKEN", serverAuth, "token", "")
                 ),
                 new AdminCfg(
-                        pick(env, "BB_SERVER_NAME", admin, "serverName", "MyServer"),
-                        pick(env, "BB_ROOT_PASSWORD_HASH", admin, "rootPasswordHash", ""),
-                        pick(env, "BB_BROADCAST_PREFIX", admin, "broadcastPrefix", DEFAULT_PREFIX),
+                        pick(env, "HV_SERVER_NAME", admin, "serverName", "MyServer"),
+                        pick(env, "HV_ROOT_PASSWORD_HASH", admin, "rootPasswordHash", ""),
+                        pick(env, "HV_BROADCAST_PREFIX", admin, "broadcastPrefix", DEFAULT_PREFIX),
                         true, // 2FA ist Pflicht und nicht abschaltbar
-                        pick(env, "BB_DATA_KEY", admin, "dataKey", "").trim()
+                        pick(env, "HV_DATA_KEY", admin, "dataKey", "").trim()
                 ),
                 new Features(
-                        pick(env, "BB_DISCORD_WEBHOOK", features, "discordWebhookUrl", "").trim(),
-                        parseInt(pick(env, "BB_IP_RETENTION_DAYS", features, "ipRetentionDays", "90"), "features.ipRetentionDays", sourceLabel),
-                        pick(env, "BB_TIME_ZONE", features, "timeZone", "Europe/Berlin").trim()
+                        pick(env, "HV_DISCORD_WEBHOOK", features, "discordWebhookUrl", "").trim(),
+                        parseInt(pick(env, "HV_IP_RETENTION_DAYS", features, "ipRetentionDays", "90"), "features.ipRetentionDays", sourceLabel),
+                        pick(env, "HV_TIME_ZONE", features, "timeZone", "Europe/Berlin").trim()
                 )
         );
 
@@ -213,9 +213,9 @@ public record AppConfig(
 
     /** Umgebungsvariable vor YAML-Wert vor Standardwert. */
     private static String pick(Map<String, String> env, String envKey, Map<String, Object> section, String key, String def) {
-        // HV_* ist der neue Name; BB_* aus der Zeit vor der Umbenennung gilt weiter
-        String fromEnv = env.get("HV_" + envKey.substring(3));
-        if (fromEnv == null || fromEnv.isBlank()) fromEnv = env.get(envKey);
+        // BB_* aus der Zeit vor der Umbenennung gilt weiter
+        String fromEnv = env.get(envKey);
+        if (fromEnv == null || fromEnv.isBlank()) fromEnv = env.get("BB_" + envKey.substring(3));
         if (fromEnv != null && !fromEnv.isBlank()) return fromEnv;
         Object v = section.get(key);
         return v == null ? def : String.valueOf(v);

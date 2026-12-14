@@ -312,13 +312,13 @@ class UnitTests {
 
     @Test
     void environmentOverridesYaml() throws Exception {
-        Path f = Files.createTempFile("bb", ".yml");
+        Path f = Files.createTempFile("hv", ".yml");
         Files.writeString(f, """
                 web: { bind: "127.0.0.1", port: 9000 }
                 db: { jdbcUrl: "jdbc:mysql://yaml/db", username: "yaml", password: "yaml-pw" }
                 serverAuth: { enabled: true, token: "yaml-token" }
                 """);
-        AppConfig cfg = AppConfig.load(f, Map.of("BB_DB_PASSWORD", "env-pw", "BB_WEB_PORT", "8123", "BB_SERVER_TOKEN", "env-token"));
+        AppConfig cfg = AppConfig.load(f, Map.of("HV_DB_PASSWORD", "env-pw", "HV_WEB_PORT", "8123", "HV_SERVER_TOKEN", "env-token"));
         assertEquals("127.0.0.1", cfg.web().bind());
         assertEquals(8123, cfg.web().port());
         assertEquals("yaml", cfg.db().username());
@@ -329,6 +329,7 @@ class UnitTests {
 
     @Test
     void configWorksWithoutFileWhenEnvIsComplete() {
+        // alte BB_*-Variablen gelten weiter
         AppConfig cfg = AppConfig.load(Path.of("does-not-exist.yml"), Map.of("BB_DB_URL", "jdbc:mysql://env/db"));
         assertEquals("jdbc:mysql://env/db", cfg.db().jdbcUrl());
     }
@@ -337,7 +338,7 @@ class UnitTests {
     void configRejectsMissingDbUrlAndBadPort() {
         assertThrows(IllegalStateException.class, () -> AppConfig.load(Path.of("does-not-exist.yml"), Map.of()));
         assertThrows(IllegalStateException.class,
-                () -> AppConfig.load(Path.of("does-not-exist.yml"), Map.of("BB_DB_URL", "jdbc:x", "BB_WEB_PORT", "abc")));
+                () -> AppConfig.load(Path.of("does-not-exist.yml"), Map.of("HV_DB_URL", "jdbc:x", "HV_WEB_PORT", "abc")));
     }
 
     // ---------------------------------------------------------------- Eventbus
@@ -412,15 +413,15 @@ class UnitTests {
 
     @Test
     void featureConfigIsValidated() {
-        Map<String, String> env = Map.of("BB_DB_URL", "jdbc:x");
+        Map<String, String> env = Map.of("HV_DB_URL", "jdbc:x");
         AppConfig cfg = AppConfig.load(Path.of("does-not-exist.yml"), env);
         assertEquals(AppConfig.Features.DEFAULTS, cfg.features());
-        assertTrue(AppConfig.load(Path.of("does-not-exist.yml"), Map.of("BB_DB_URL", "jdbc:x", "BB_REQUIRE_2FA", "false"))
+        assertTrue(AppConfig.load(Path.of("does-not-exist.yml"), Map.of("HV_DB_URL", "jdbc:x", "HV_REQUIRE_2FA", "false"))
                 .admin().require2fa(), "2FA cannot be switched off");
         assertThrows(IllegalStateException.class, () -> AppConfig.load(Path.of("does-not-exist.yml"),
-                Map.of("BB_DB_URL", "jdbc:x", "BB_DISCORD_WEBHOOK", "https://evil.example/hook")));
+                Map.of("HV_DB_URL", "jdbc:x", "HV_DISCORD_WEBHOOK", "https://evil.example/hook")));
         assertThrows(IllegalStateException.class, () -> AppConfig.load(Path.of("does-not-exist.yml"),
-                Map.of("BB_DB_URL", "jdbc:x", "BB_IP_RETENTION_DAYS", "0")));
+                Map.of("HV_DB_URL", "jdbc:x", "HV_IP_RETENTION_DAYS", "0")));
     }
 
     // ---------------------------------------------------------------- HTTP-Helfer und Escaping

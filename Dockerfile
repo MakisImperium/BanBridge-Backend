@@ -1,9 +1,9 @@
 # Helmvard: Build mit Maven, Laufzeit nur mit JRE und eigenem, unprivilegiertem Benutzer.
 FROM maven:3-eclipse-temurin-25 AS build
 WORKDIR /src
-COPY pom.xml .
+COPY backend/pom.xml .
 RUN mvn -q -B dependency:go-offline
-COPY src ./src
+COPY backend/src ./src
 RUN mvn -q -B -DskipTests package
 
 FROM eclipse-temurin:25-jre

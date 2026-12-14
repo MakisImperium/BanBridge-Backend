@@ -7,3 +7,4 @@ backups
 *.md
 handoff-*.md
 deploy/*.local
+plugin

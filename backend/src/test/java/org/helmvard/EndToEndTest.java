@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class EndToEndTest {
 
     @Container
-    static final MySQLContainer MYSQL = new MySQLContainer("mysql:9.7").withDatabaseName("banbridge");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:9.7").withDatabaseName("helmvard");
 
     static Db db;
     static HttpApiServer http;
@@ -302,7 +302,7 @@ class EndToEndTest {
     @Test
     void existingDatabaseWithoutFlywayIsBaselinedAndUpgraded() throws Exception {
         // Altinstallation nachstellen: Schema von früher, aber keine Flyway-Historie
-        String rootUrl = MYSQL.getJdbcUrl().replace("/banbridge", "/");
+        String rootUrl = MYSQL.getJdbcUrl().replace("/helmvard", "/");
         try (Connection c = java.sql.DriverManager.getConnection(rootUrl, "root", MYSQL.getPassword())) {
             c.createStatement().execute("CREATE DATABASE legacy");
             c.createStatement().execute("GRANT ALL ON legacy.* TO '" + MYSQL.getUsername() + "'@'%'");
@@ -314,7 +314,7 @@ class EndToEndTest {
             c.createStatement().execute("INSERT INTO servers(server_key, server_token) VALUES('old', 'plain-old-token')");
         }
 
-        try (Db legacy = new Db(new AppConfig.DbCfg(MYSQL.getJdbcUrl().replace("/banbridge", "/legacy"), MYSQL.getUsername(), MYSQL.getPassword()))) {
+        try (Db legacy = new Db(new AppConfig.DbCfg(MYSQL.getJdbcUrl().replace("/helmvard", "/legacy"), MYSQL.getUsername(), MYSQL.getPassword()))) {
             legacy.migrate();
             try (Connection c = legacy.getConnection()) {
                 ResultSet rs = c.createStatement().executeQuery("SELECT version, type FROM flyway_schema_history ORDER BY installed_rank");
@@ -423,7 +423,7 @@ class EndToEndTest {
         try (Connection c = java.sql.DriverManager.getConnection(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword())) {
             c.createStatement().execute("CREATE DATABASE IF NOT EXISTS helmvard_setup");
         }
-        String url = MYSQL.getJdbcUrl().replace("/banbridge", "/helmvard_setup");
+        String url = MYSQL.getJdbcUrl().replace("/helmvard", "/helmvard_setup");
         AppConfig cfg = new AppConfig(new AppConfig.Web("127.0.0.1", 0), new AppConfig.DbCfg(url, "root", MYSQL.getPassword()),
                 new AppConfig.ServerAuthCfg(true, ""), new AppConfig.AdminCfg("Fresh", "", "", false, DATA_KEY), new AppConfig.Features("", 90, "Europe/Berlin"));
         Db fresh = new Db(cfg.db());
