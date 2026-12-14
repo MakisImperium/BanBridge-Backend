@@ -266,6 +266,8 @@ Dependabot proposes dependency updates weekly, CodeQL scans every push.
 
 Build a single module with `./mvnw -pl backend package` or one plugin with `./mvnw -pl plugins/paper -am package` (`-am` also builds the shared core).
 
+**Releases:** bump the version in `plugins/pom.xml`, then push a tag such as `v2.1.0` (or run the *Release* workflow by hand). The workflow builds everything, runs all tests and publishes a GitHub release with the panel jar, all five plugin jars and `SHA256SUMS.txt`.
+
 ```
 backend/                                   the panel (helmvard.jar)
 plugins/core/                              shared plugin logic behind the Platform interface (no jar)

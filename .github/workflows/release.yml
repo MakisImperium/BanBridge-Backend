@@ -1,0 +1,100 @@
+name: Release
+
+# Builds the panel and every game-server plugin, runs all tests and publishes
+# a GitHub release with the jars and their SHA-256 checksums.
+#
+# Trigger: push a tag such as v2.1.0, or run the workflow by hand with that tag.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v2.1.0 (created on the selected branch if it does not exist yet)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate tag
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' must look like v2.1.0"; exit 1
+          fi
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Check plugin version matches the tag
+        run: |
+          plugins=$(./mvnw -q -B -ntp -f plugins/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)
+          if [ "$plugins" != "$VERSION" ]; then
+            echo "::error::plugins/pom.xml has version $plugins, tag is $VERSION. Bump the version before releasing."; exit 1
+          fi
+
+      # Includes the end-to-end tests, which start MySQL through Testcontainers (Docker is available on the runner)
+      - name: Build and test
+        run: ./mvnw -B -ntp clean package
+
+      - name: Collect release assets
+        run: |
+          mkdir dist
+          cp backend/target/helmvard.jar             "dist/Helmvard-Panel-$VERSION.jar"
+          cp plugins/nukkit/target/Helmvard-Nukkit.jar "dist/Helmvard-Nukkit-$VERSION.jar"
+          cp plugins/pnx/target/Helmvard-PNX.jar       "dist/Helmvard-PNX-$VERSION.jar"
+          cp plugins/spigot/target/Helmvard-Spigot.jar "dist/Helmvard-Spigot-$VERSION.jar"
+          cp plugins/paper/target/Helmvard-Paper.jar   "dist/Helmvard-Paper-$VERSION.jar"
+          cp plugins/geyser/target/Helmvard-Geyser.jar "dist/Helmvard-Geyser-$VERSION.jar"
+          (cd dist && sha256sum *.jar > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Write release notes
+        run: |
+          cat > notes.md <<EOF
+          ## Downloads
+
+          | File | For | Install to |
+          |---|---|---|
+          | \`Helmvard-Panel-$VERSION.jar\` | Helmvard backend (web panel, Java 25 + MySQL). Docker users run \`./start.sh update\` instead | anywhere, \`java -jar\` |
+          | \`Helmvard-Nukkit-$VERSION.jar\` | Nukkit (CloudburstMC), Java 17+ | \`plugins/\` |
+          | \`Helmvard-PNX-$VERSION.jar\` | PowerNukkitX 3.x, Java 25 | \`plugins/\` |
+          | \`Helmvard-Spigot-$VERSION.jar\` | Spigot 26.4+ | \`plugins/\` |
+          | \`Helmvard-Paper-$VERSION.jar\` | Paper 26.4+ | \`plugins/\` |
+          | \`Helmvard-Geyser-$VERSION.jar\` | Geyser extension (API 2.12), Java 21+ | \`extensions/\` |
+
+          **Every plugin requires a running Helmvard backend.** Set up the panel first: [quick start](https://github.com/${{ github.repository }}#-quick-start).
+          Plugin documentation: [plugins/README.md](https://github.com/${{ github.repository }}/blob/$TAG/plugins/README.md).
+
+          Verify downloads with \`sha256sum -c SHA256SUMS.txt\`.
+
+          EOF
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists"; exit 1
+          fi
+          gh release create "$TAG" dist/* \
+            --title "Helmvard $VERSION" \
+            --notes-file notes.md \
+            --generate-notes \
+            --target "$GITHUB_SHA"
