@@ -2,6 +2,6 @@ name: Helmvard
 main: org.helmvard.plugin.pnx.HelmvardPnx
 version: ${project.version}
 api: ["3.0.0"]
-author: MakisImperium
-website: https://github.com/MakisImperium/Helmvard
+author: Veyrion
+website: https://github.com/VeyrionDev/Helmvard
 description: Connects the server to Helmvard (bans, mutes, stats, plugin control)

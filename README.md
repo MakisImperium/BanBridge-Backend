@@ -9,7 +9,7 @@
 [![Java 25](https://img.shields.io/badge/Java-25%20LTS-f89820?logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/25/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.4%20%7C%209.7-4479a1?logo=mysql&logoColor=white)](https://dev.mysql.com/)
 [![Docker](https://img.shields.io/badge/run-Docker%20Compose-2496ed?logo=docker&logoColor=white)](#-quick-start)
-[![CodeQL](https://github.com/MakisImperium/Helmvard/actions/workflows/codeql.yml/badge.svg)](https://github.com/MakisImperium/Helmvard/actions/workflows/codeql.yml)
+[![CodeQL](https://github.com/VeyrionDev/Helmvard/actions/workflows/codeql.yml/badge.svg)](https://github.com/VeyrionDev/Helmvard/actions/workflows/codeql.yml)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-e8a33d)](LICENSE)
 
 [Features](#-features) · [Quick start](#-quick-start) · [Operations](#-operations-startsh) · [Configuration](#-configuration) · [Game server API](#-game-server-api) · [Admin panel](#-admin-panel) · [Security](#-security) · [Development](#-development)
@@ -50,7 +50,7 @@ flowchart LR
 You need a Linux server with **Docker** and **Docker Compose v2**. Nothing else: Java, Maven and MySQL run in containers.
 
 ```bash
-git clone https://github.com/MakisImperium/Helmvard.git helmvard
+git clone https://github.com/VeyrionDev/Helmvard.git helmvard
 cd helmvard
 ./start.sh install
 ```
@@ -296,4 +296,4 @@ Helmvard is free software, licensed under the [GNU Affero General Public License
 
 You may use, modify and share it, also commercially. If you distribute a modified version, or run one as a network service for others, you must publish its source under the same license.
 
-Copyright (C) 2026 MakisImperium
+Copyright (C) 2026 Veyrion

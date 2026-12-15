@@ -40,3 +40,8 @@ build/
 ### Betrieb ###
 .env
 backups/
+
+### Lokal ###
+handoff-*.md
+docs/superpowers/
+.idea/material_theme_project_new.xml
